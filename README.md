@@ -13,6 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
+| Apple TV IP Control | `plugins/NikitaAppleTV.qplug` | 1.0.0 |
 
 ## Mic Mixer
 
@@ -146,6 +147,10 @@ loaded in Q-SYS Designer or run on a Core. Points to confirm there:
 ```
 plugins/NikitaMicMixer.qplug       Mic Mixer plugin
 plugins/NikitaRGBWSelector.qplug   RGBW Fixture Selector plugin
+plugins/NikitaAppleTV.qplug        Apple TV IP Control plugin (built file)
+src/appletv/                       Apple TV plugin source (modules + layout + runtime)
+tools/build_appletv.py             builds plugins/NikitaAppleTV.qplug from src/appletv
+tests/appletv/                     Apple TV tests (crypto vectors, Q-SYS mock, fake Apple TV)
 assets/brand/                      logo files used by the plugin and this README
 ```
 
@@ -264,3 +269,171 @@ been run on the projector. To confirm on site:
 
 If something does not behave as expected, turn on the *Debug* property and
 send the debug output together with the Q-SYS Designer version.
+
+## Apple TV IP Control
+
+Controls an Apple TV over the network straight from the Q-SYS Core: no
+bridge computer, no proxy, no cloud. Pairing (the 4-digit PIN shown on the
+TV) and the encrypted session run inside the plugin, in plain Lua.
+
+<p align="center">
+  <img src="assets/appletv-layout-preview.png" alt="Apple TV IP Control – Remote and Setup pages" width="520"><br>
+  <em>Approximate preview drawn from the plugin's layout tables – not a Q-SYS Designer screenshot.</em>
+</p>
+
+### Requirements
+
+- Apple TV HD or Apple TV 4K, tvOS 15 or later, on the same network as the Core.
+- Q-SYS Designer / Core firmware 9.0 or later.
+- A fixed IP address (or DHCP reservation) for the Apple TV is recommended.
+
+### Install and pair
+
+1. Copy `plugins/NikitaAppleTV.qplug` to your Q-SYS plugin folder and
+   restart Q-SYS Designer. Drag **Nikita Visual Arts → Apple TV IP
+   Control** into the schematic, save to the Core and run.
+2. On the **Setup** page enter the Apple TV **IP address**. The **PORT**
+   is normally 49153. Apple can change it, so if CONNECT does not work, press
+   **DISCOVER** (see below) or check the port with a network scanner.
+3. Press **PAIR**. The TV shows a 4-digit PIN. Type it on the keypad (or
+   in the PIN box) and press **OK**. Checking the PIN takes a few seconds,
+   because the pairing maths runs on the Core in small steps.
+4. The plugin connects and fills the app buttons. From now on it
+   reconnects by itself, also after a Core restart, without a PIN.
+
+**FORGET PAIRING** removes the pairing from the Core. To remove it from the
+Apple TV too: *Settings → Remotes and Devices → Remote App and Devices*.
+
+### Pages
+
+| Page | Contents |
+|---|---|
+| Remote | D-pad and OK, BACK, TV/HOME, play/pause, VOL ±, SIRI, CH ±, GUIDE, CONTROL CENTER, SCREENSAVER, PAGE ▲; power ON / ON-OFF / OFF with state; PREV, −10 s, PLAY, PAUSE, +10 s, NEXT; volume level; 24 app buttons, app drop-down, deep link box |
+| Setup | IP address, port, CONNECT, DISCOVER and device list, status, device name, PAIR, FORGET PAIRING, PIN box and keypad, user message |
+
+Remote keys are momentary: press sends *key down*, release sends *key up*,
+so a long press works like holding the key on the Siri remote.
+
+### Pins
+
+Every control can be wired: open the control pins list of the block and
+enable the pins you need. Names:
+
+| Group | Pins |
+|---|---|
+| Keys (momentary) | `Up`, `Down`, `Left`, `Right`, `Select`, `Menu`, `Home`, `PlayPause`, `VolumeUp`, `VolumeDown`, `Siri`, `Screensaver`, `ChannelUp`, `ChannelDown`, `Guide`, `PageUp`, `PageDown` |
+| Power | `PowerOn`, `PowerOff`, `PowerToggle` (in); `PowerState`, `PowerText` (out) |
+| Playback | `Play`, `Pause`, `Next`, `Previous`, `SkipForward`, `SkipBack` |
+| Volume | `VolumeLevel` (in/out, 0–100 %), `VolumeAvailable` (out) |
+| Apps | `AppButton1` … `AppButton24` (in), `AppName1` … `AppName24` (out), `AppList`, `RefreshApps`, `LaunchURL` |
+| Pairing | `Pair`, `Unpair`, `PIN`, `PinKey0` … `PinKey9`, `PinBack`, `PinEnter`, `WaitingForPin` |
+| Connection | `IPAddress`, `Port`, `Connect`, `Discover`, `Devices`, `Status`, `Connected`, `Paired`, `DeviceName`, `Message` |
+
+For a touch-panel PIN entry, place `PinKey0`…`PinKey9`, `PinBack`,
+`PinEnter`, `PIN` and `WaitingForPin` on the UCI. After 4 digits the PIN is
+sent automatically.
+
+### Properties
+
+| Property | Default | What it does |
+|---|---|---|
+| Default Port | 49153 | Port used when the PORT box is empty or invalid. |
+| Remote Name | Q-SYS | Name the Apple TV shows for this remote. |
+| Skip Seconds | 10 | Step of −/+ skip. |
+| Health Check (s) | 20 | How often the plugin checks that the Apple TV still answers. |
+| Reconnect Delay (s) | 5 | First reconnect delay; it grows up to 60 s while the TV is away. |
+| CPU Slice (ms) | 30 | Longest single step of pairing maths. Lower it if the Core logs "Max execution limits exceeded". |
+| Debug | off | Prints the connection steps and every request to the debug output. |
+
+### Discovery
+
+**DISCOVER** uses QSC's `mdnsclient` Lua module (Q-SYS Library → install
+it in the design under *Design Resources*). Without the module the plugin
+says so, and you enter the IP address and port by hand. QSC notes that
+`mdnsclient` shares one port-5353 socket per design, so it can conflict
+with another script that opens UDP port 5353.
+
+### Where the pairing is kept
+
+- In the plugin's embedded *SecretStorage* component (QSC's documented way
+  for a plugin to keep secrets in the design state), and
+- in `media/NikitaAppleTV/pairing-<ip>.dat` on the Core, encrypted with a key
+  derived from that Core's own ID, so the file is useless on another Core.
+  This copy is what restores the pairing after the design is deployed again
+  from Designer.
+
+### How it works
+
+The plugin speaks Apple's *Companion Link* protocol (the protocol of the
+iPhone's remote). Everything runs in plain Lua 5.3 inside the plugin:
+
+| Part | Implementation |
+|---|---|
+| Pair-setup | SRP-6a, 3072-bit group, SHA-512 (user `Pair-Setup`, PIN as password) |
+| Long-term keys / signatures | Ed25519 |
+| Session key exchange | X25519 |
+| Key derivation | HKDF-SHA512 |
+| Encryption | ChaCha20-Poly1305, separate counters per direction |
+| Messages | OPACK (Apple binary format) and TLV8 |
+
+The heavy maths (SRP and the curve operations) runs in a coroutine and
+yields every *CPU Slice* milliseconds, so the Core's other scripts keep
+running while a PIN is checked. When the firmware offers a SHA-512 that
+returns raw bytes it is used, and the Core's random generator is mixed into
+every key.
+
+Protocol reference: the open-source pyatv project's protocol notes and
+source (`pyatv/protocols/companion`, `pyatv/auth`). The curve arithmetic
+follows the public-domain TweetNaCl layout. The code of the commercial
+plugin named in the brief was neither available nor used.
+
+### Tests
+
+`tests/appletv/` holds the checks run before release:
+
+- Crypto against the RFC test vectors (SHA-512, HMAC, HKDF, ChaCha20-Poly1305
+  RFC 8439, X25519 RFC 7748, Ed25519 RFC 8032) and against random vectors
+  from Python's `cryptography` library.
+- 3072-bit arithmetic and the SRP client against `srptools` 1.0.1 (the SRP
+  library pyatv pins), and OPACK / TLV8 byte for byte against pyatv.
+- **End to end over TCP** against the fake Apple TV from pyatv's test suite:
+  PIN pairing, wrong-PIN rejection, pair-verify, session start, keys, apps,
+  skip, sleep/wake, pushed power events and volume.
+- **The built `.qplug` in a Q-SYS host mock** (Controls, Timer, TcpSocket,
+  Crypto, embedded component, `media/` files): layout checks (no control
+  outside a page or overlapping another), pairing through the keypad,
+  reconnect after a restart without PIN, restore from the media file after
+  a redeploy, another Core unable to read the file, unreachable device and
+  recovery, unpair, and use of a raw-bytes `Crypto.Digest` only.
+
+Run them with `sh tests/appletv/run_all.sh` (see the comment at the top of
+the script for what it needs). Rebuild the plugin after editing
+`src/appletv/` with `python3 tools/build_appletv.py`.
+
+### Not verified on hardware
+
+Nothing here has been run on a real Core or against a real Apple TV yet.
+The fake Apple TV follows the same protocol but is not Apple's code. Points
+to confirm on site:
+
+- **Speed on the Core.** On a desktop PC the PIN check (SRP) takes about
+  1.4 s of CPU time. A Core may be several times slower. This is unmeasured.
+- **Q-SYS details not confirmed in QSC's documentation:** that coroutines
+  are available (without them the maths runs in one step and the Core may
+  stop it), whether `Crypto.Digest` returns raw bytes (the plugin checks
+  and falls back to its own SHA-512), runtime access to the embedded
+  *SecretStorage* component, that `media/` files survive a redeploy, and
+  the `mdnsclient` result fields used by DISCOVER.
+- **Apple TV behaviour:**
+  - the real device's answer to every message;
+  - power feedback on recent tvOS versions;
+  - whether PLAY / PAUSE / NEXT / skip act in every app;
+  - what CH +/−, GUIDE, PAGE ▲ and CONTROL CENTER (the protocol's
+    Page Down key) do on each tvOS version and in each app;
+  - that the volume level appears only when the Apple TV controls the
+    volume (HDMI-CEC or IR).
+- **Protocol changes.** Apple does not publish this protocol and may change
+  it in any tvOS release.
+
+Turn on *Debug* and send the debug output together with the Q-SYS version
+and tvOS version if something does not work.
