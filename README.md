@@ -426,9 +426,10 @@ plugin named in the brief was neither available nor used.
   The mock test runs three times: with network data as it arrives, cut
   into 1–7 byte pieces, and with several messages arriving at once. It also
   times every callback the plugin runs. On a desktop PC with the default
-  CPU Slice of 30 ms, the longest one was about 30–60 ms, and only a few
-  milliseconds outside the pairing maths. Without coroutines the PIN check
-  is one step of about 1.2–1.4 s.
+  CPU Slice of 30 ms, the longest one during pairing and connecting was
+  about 30–55 ms; while connected (keys, apps, power) it stayed under 1 ms.
+  Without coroutines the work is not cut into steps: the PIN check is one
+  step of about 1.2–1.4 s, and each connection one step of about 0.35–0.45 s.
 
 Run them with
 `PY=<python with pyatv's dependencies> PYATV=<pyatv source> sh tests/appletv/run_all.sh`
@@ -445,9 +446,11 @@ to confirm on site:
   1.4 s of CPU time, cut into 30 ms steps. A Core may be several times
   slower, so the PIN check may take several seconds there. This is
   unmeasured.
-- **Q-SYS details not confirmed in QSC's documentation:** that coroutines
-  are available (without them the maths runs in one step and the Core may
-  stop it), whether `Crypto.Digest` returns raw bytes (the plugin checks
+- **Coroutines on the Core – check this first.** The time-slicing needs
+  Lua coroutines. Without them, the PIN check runs as one step of about
+  1.2–1.4 s even on a desktop PC, which the Core may stop as too long. The
+  Debug output says "Lua coroutines are not available" if that is the case.
+- **Q-SYS details not confirmed in QSC's documentation:** whether `Crypto.Digest` returns raw bytes (the plugin checks
   and falls back to its own SHA-512), runtime access to the embedded
   *SecretStorage* component, that `media/` files survive a redeploy, and
   the `mdnsclient` result fields used by DISCOVER.

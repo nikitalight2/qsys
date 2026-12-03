@@ -13,7 +13,7 @@
 PluginInfo = {
   Name = "Nikita Visual Arts~Apple TV IP Control",
   Version = "1.0.0",
-  BuildVersion = "1.0.0.0",
+  BuildVersion = "1.0.0.1",
   Id = "6c1f3a52-9d84-4e27-b0a3-5f7e2c19d8b4",
   Author = "Nikita Visual Arts – nikitavisual.art",
   Description = "Apple TV control over IP from the Q-SYS Core: PIN pairing, remote keys, power with feedback, transport, volume and the Apple TV's own app list. Nikita Visual Arts – nikitavisual.art",

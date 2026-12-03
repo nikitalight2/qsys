@@ -60,10 +60,11 @@ run "client, PIN 0042"               env ATV_PIN=0042 ATV_PORT_FILE="$WORK/port"
 
 echo "== built .qplug in the Q-SYS mock"
 for mode in normal split batch; do
-  start_fake 1111
+  pin=1111; [ "$mode" = split ] && pin=0042   # one run types a PIN that starts with zeros
+  start_fake $pin
   rm -rf "$WORK/media"
   rx=$mode; [ "$mode" = normal ] && rx=""
-  run "plugin, network data $mode"   env ATV_RX="$rx" ATV_MEDIA="$WORK/media" ATV_PORT_FILE="$WORK/port" ATV_STATE_FILE="$WORK/state" lua5.3 test_plugin.lua
+  run "plugin, network data $mode, PIN $pin"   env ATV_PIN=$pin ATV_RX="$rx" ATV_MEDIA="$WORK/media" ATV_PORT_FILE="$WORK/port" ATV_STATE_FILE="$WORK/state" lua5.3 test_plugin.lua
 done
 stop_fake
 

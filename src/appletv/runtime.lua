@@ -436,6 +436,7 @@ local function disconnect_all(text)
   end
   Controls.Connected.Boolean = false
   Controls.WaitingForPin.Boolean = false
+  S.pairing = false
 end
 
 local function start_pairing()

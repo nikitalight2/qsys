@@ -103,6 +103,8 @@ U.eq("app button legend", E.controls.AppButton1.Legend, "Music")
 U.eq("app button 5 disabled", E.controls.AppButton5.IsDisabled, true)
 U.eq("app list choices", #E.controls.AppList.Choices, 4)
 U.eq("power text", E.controls.PowerText.String, "On")
+note_timing("start + pairing" .. (RX and (" (rx " .. RX .. ")") or ""), E)
+E.max_cb, E.max_cb_name, E.cb_count = 0, "", 0      -- from here: connected use only
 
 -- commands
 local function check(desc, pattern, want)
@@ -121,13 +123,13 @@ U.eq("skip +10", tonumber(state():match('"duration": ([%d%.]+)')) - before, 10)
 local reconnects = 0
 for _, l in ipairs(E.log) do if l:find("Reconnecting in", 1, true) then reconnects = reconnects + 1 end end
 U.eq("no reconnect scheduled during normal use", reconnects, 0)
+note_timing("commands while connected", E)
 
 -- garbage from the network: the session is dropped and comes back by itself
 for s in pairs(E.socks) do s.inq = s.inq .. "\8\0\0\20" .. string.rep("\171", 20) end
 U.eq("garbage frame: session dropped", E.run_until(function() return not E.controls.Connected.Boolean end, 3), true)
 U.eq("garbage frame: reconnects", E.run_until(function() return E.controls.Connected.Boolean end, 15), true)
 E.press("Select"); check("keys work after reconnect", '"latest_button": "([^"]*)"', "select")
-note_timing("pairing + use" .. (RX and (" (rx " .. RX .. ")") or ""), E)
 
 -- ===== Restart: reconnect without PIN (secret storage) =====
 local secret = E.secret
@@ -173,6 +175,18 @@ U.eq("new IP: reconnects with the same pairing", E5.run_until(function() return 
 U.eq("new IP: file moved", media_files(), "pairing-localhost.dat\n")
 E5.set("IPAddress", "127.0.0.1")
 E5.run_until(function() return E5.controls.Connected.Boolean end, 30)
+-- IP address changed while the plugin waits for the PIN: pairing is cancelled cleanly
+E5.press("Pair")
+U.eq("pairing cancel: waiting for PIN", E5.run_until(function() return E5.controls.WaitingForPin.Boolean end, 10), true)
+E5.set("IPAddress", "localhost")
+U.eq("pairing cancel: no longer waiting", E5.controls.WaitingForPin.Boolean, false)
+U.eq("pairing cancel: message", E5.controls.Message.String, "Pairing was cancelled. Press PAIR to try again.")
+U.eq("pairing cancel: old pairing reconnects", E5.run_until(function() return E5.controls.Connected.Boolean end, 30), true)
+E5.set("IPAddress", "127.0.0.1")
+E5.run_until(function() return E5.controls.Connected.Boolean end, 30)
+local errs5 = 0
+for _, l in ipairs(E5.log) do if l:find("Error", 1, true) then errs5 = errs5 + 1 end end
+U.eq("pairing cancel: no script errors", errs5, 0)
 -- unpair
 local secret5 = E5.secret
 E5.press("Unpair")
