@@ -1,5 +1,5 @@
 -- Nikita Visual Arts – nikitavisual.art
-local U = dofile("/home/user/qsys/tests/appletv/util.lua")
+local U = dofile((arg[0]:match("(.*/)") or "./") .. "util.lua")
 local SRP = U.load("srp").init(U.load("bigint"), U.load("sha512"))
 local f = io.open(os.getenv("SRP_VEC"))
 for line in f:lines() do

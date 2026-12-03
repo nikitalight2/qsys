@@ -1,5 +1,5 @@
 -- Nikita Visual Arts – nikitavisual.art
-local U = dofile("/home/user/qsys/tests/appletv/util.lua")
+local U = dofile((arg[0]:match("(.*/)") or "./") .. "util.lua")
 local C = U.load("chachapoly")
 -- RFC 8439 2.3.2 block
 U.eq("chacha block", U.hex(C.block(U.unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), 1, U.unhex("000000090000004a00000000"))),

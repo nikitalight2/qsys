@@ -1,8 +1,8 @@
 -- Nikita Visual Arts – nikitavisual.art
 -- End-to-end: pair with PIN, verify, start session, send commands, against
 -- the fake Apple TV (fake_atv.py).
-local U = dofile("/home/user/qsys/tests/appletv/util.lua")
-local E = dofile("/home/user/qsys/tests/appletv/env_desktop.lua")
+local U = dofile((arg[0]:match("(.*/)") or "./") .. "util.lua")
+local E = dofile(U.HERE .. "env_desktop.lua")
 local SHA = U.load("sha512")
 local CP = U.load("chachapoly")
 local lib = { sha = SHA, cp = CP, curve = U.load("curve25519").init(SHA), opack = U.load("opack") }
@@ -11,6 +11,8 @@ local RNG = U.load("rng").init(SHA, CP)
 local Companion = U.load("companion")
 
 local port = tonumber(io.open(os.getenv("ATV_PORT_FILE")):read("a"))
+local PIN = os.getenv("ATV_PIN") or "1111"      -- the fake device is started with the same PIN
+local WRONG = (PIN == "2222") and "3333" or "2222"
 local STATE = os.getenv("ATV_STATE_FILE")
 local function state() local f = io.open(STATE); local s = f and f:read("a") or ""; if f then f:close() end return s end
 
@@ -32,7 +34,8 @@ c.on_flags = function(f) flags = f end
 c:pair_start()
 U.eq("waits for PIN", E.run_until(function() return c.state == "pairing_wait_pin" end, 10), true)
 local t0 = E.clock()
-c:pair_pin("1111")
+print("PIN used: " .. PIN)
+c:pair_pin(PIN)
 U.eq("paired", E.run_until(function() return c.state == "paired" or c.state == "auth_failed" end, 60) and c.state, "paired")
 print(string.format("pair time after PIN: %.2f s", E.clock() - t0))
 U.eq("credentials format", Companion.parse_credentials(creds) ~= nil, true)
@@ -44,7 +47,7 @@ local c2 = Companion.new(E, lib, { host = "127.0.0.1", port = port, name = "x" }
 c2.on_state = function(s, d) print("[state2] " .. s .. " – " .. tostring(d)) end
 c2:pair_start()
 E.run_until(function() return c2.state == "pairing_wait_pin" end, 10)
-c2:pair_pin("2222")
+c2:pair_pin(WRONG)
 E.run_until(function() return c2.state == "auth_failed" or c2.state == "paired" end, 60)
 U.eq("wrong PIN rejected", c2.state, "auth_failed")
 
@@ -90,4 +93,44 @@ local vol
 c.on_volume = function(v) vol = v end
 U.eq("volume feedback", E.run_until(function() return vol ~= nil end, 3) and math.floor(vol + 0.5), 40)
 c:disconnect()
+
+-- 5. The fake device checked our signatures (pair-setup M5, pair-verify M3)
+E.run_until(function() return false end, 0.5)
+local function check(name) return tonumber(state():match('"' .. name .. '": (%d+)')) end
+U.eq("device accepted our pair-setup signature", check("setup_sig_ok"), 1)
+U.eq("device accepted our pair-verify signature", check("verify_sig_ok") >= 1, true)
+U.eq("no bad signatures seen", check("setup_sig_bad") + check("verify_sig_bad"), 0)
+
+-- 6. Tampered credentials are rejected on both sides
+local good = Companion.parse_credentials(creds)
+local function try(mod)
+  local cr = {}
+  for k, v in pairs(good) do cr[k] = v end
+  mod(cr)
+  local cx = Companion.new(E, lib, { host = "127.0.0.1", port = port, name = "x", credentials = Companion.format_credentials(cr) })
+  local detail
+  cx.on_state = function(st, d) if st == "auth_failed" then detail = d end end
+  cx:connect()
+  E.run_until(function() return cx.state == "auth_failed" or cx.state == "connected" end, 30)
+  local st = cx.state
+  cx:disconnect()
+  E.run_until(function() return false end, 0.5)   -- the fake device writes its state every 0.2 s
+  return st, tostring(detail)
+end
+local function flip(b) return string.char(b:byte(1) ~ 1) .. b:sub(2) end
+local st, d = try(function(cr) cr.ltsk = flip(cr.ltsk) end)
+U.eq("wrong own key: refused by the device", st, "auth_failed")
+U.eq("wrong own key: message says pair again", d:find("press PAIR", 1, true) ~= nil, true)
+U.eq("device saw the bad verify signature", check("verify_sig_bad"), 1)
+st, d = try(function(cr) cr.client_id = "00000000-0000-0000-0000-000000000000" end)
+U.eq("unknown remote id: refused by the device", st, "auth_failed")
+E.run_until(function() return false end, 0.5)
+U.eq("device saw the unknown remote", check("verify_unknown_client"), 1)
+st, d = try(function(cr) cr.ltpk = flip(cr.ltpk) end)
+U.eq("wrong Apple TV key: refused by us", st, "auth_failed")
+U.eq("wrong Apple TV key: reason", d, "Apple TV signature is not valid – pair again")
+st, d = try(function(cr) cr.atv_id = "someone-else" end)
+U.eq("other Apple TV id: refused by us", st, "auth_failed")
+st = try(function() end)
+U.eq("good credentials still work", st, "connected")
 U.done()

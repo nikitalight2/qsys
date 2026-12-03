@@ -1,5 +1,5 @@
 -- Nikita Visual Arts – nikitavisual.art
-local U = dofile("/home/user/qsys/tests/appletv/util.lua")
+local U = dofile((arg[0]:match("(.*/)") or "./") .. "util.lua")
 local O = U.load("opack")
 local d, b, a = O.dict, O.bytes, O.array
 local tlv1 = O.tlv_pack({ { 0, "\0" }, { 6, "\1" } })

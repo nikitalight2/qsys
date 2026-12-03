@@ -201,10 +201,18 @@ function Companion:send_frame(ftype, payload)
   return true
 end
 
+local MAX_FRAME = 1048576   -- far above any real Companion message
+
 function Companion:process_buffer()
-  while #self.buffer >= 4 do
+  local sock = self.sock
+  while sock and self.sock == sock and #self.buffer >= 4 do
     local ftype = self.buffer:byte(1)
     local len = string.unpack(">I3", self.buffer, 2)
+    if len > MAX_FRAME then
+      self:log("Invalid frame length – reconnecting")
+      self:disconnect("invalid data from the Apple TV")
+      return
+    end
     if #self.buffer < 4 + len then return end
     local header = self.buffer:sub(1, 4)
     local payload = self.buffer:sub(5, 4 + len)
@@ -305,8 +313,12 @@ function Companion:ps_m1()
     self:run_heavy(function(hook)
       return self.lib.srp.public(self.pair.a, hook)
     end, function(ok, A)
-      if ok and self.pair then self.pair.A = A end
-      if self.pair and self.pair.pin_pending then
+      if not self.pair then return end
+      if not ok or type(A) ~= "string" then
+        return self:auth_failed("SRP setup failed: " .. tostring(A))
+      end
+      self.pair.A = A
+      if self.pair.pin_pending then
         local pin = self.pair.pin_pending
         self.pair.pin_pending = nil
         self:pair_pin(pin)
@@ -455,8 +467,13 @@ function Companion:pv_m3(kp, spub, enc)
     if r.err then return self:auth_failed(r.err) end
     local pd = O.tlv_pack({ { T.SeqNo, "\3" }, { T.EncryptedData, r.reply } })
     self:send_auth(FRAME.PV_Next, { { "_pd", O.bytes(pd) } }, function(msg)
-      local tlv, err = self:pairing_data(msg)
-      if not tlv then return self:auth_failed(err) end
+      local tlv, err, code = self:pairing_data(msg)
+      if not tlv then
+        -- At this step the Apple TV checks that it knows this remote: an
+        -- authentication error means the pairing was removed on the Apple TV.
+        if code == 2 then return self:auth_failed("the Apple TV no longer accepts this pairing (removed on the Apple TV?) – press PAIR") end
+        return self:auth_failed(err)
+      end
       self.enc = { out_key = r.out_key, in_key = r.in_key, out_n = 0, in_n = 0 }
       self:dbg("Encrypted session established")
       self:session_start()

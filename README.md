@@ -303,6 +303,8 @@ TV) and the encrypted session run inside the plugin, in plain Lua.
 
 **FORGET PAIRING** removes the pairing from the Core. To remove it from the
 Apple TV too: *Settings → Remotes and Devices → Remote App and Devices*.
+If the pairing is removed on the Apple TV, the status shows *the Apple TV
+no longer accepts this pairing* – press **PAIR** to pair again.
 
 ### Pages
 
@@ -360,7 +362,11 @@ with another script that opens UDP port 5353.
 - in `media/NikitaAppleTV/pairing-<ip>.dat` on the Core, encrypted with a key
   derived from that Core's own ID, so the file is useless on another Core.
   This copy is what restores the pairing after the design is deployed again
-  from Designer.
+  from Designer. It is found by the IP address, so **enter the Apple TV's
+  IP address in the design in Designer** (not only at run time).
+
+When the IP address changes, the pairing moves to the new address and the
+old file is deleted. FORGET PAIRING deletes both copies.
 
 ### How it works
 
@@ -396,19 +402,38 @@ plugin named in the brief was neither available nor used.
   from Python's `cryptography` library.
 - 3072-bit arithmetic and the SRP client against `srptools` 1.0.1 (the SRP
   library pyatv pins), and OPACK / TLV8 byte for byte against pyatv.
-- **End to end over TCP** against the fake Apple TV from pyatv's test suite:
-  PIN pairing, wrong-PIN rejection, pair-verify, session start, keys, apps,
-  skip, sleep/wake, pushed power events and volume.
+- **End to end over TCP** against the fake Apple TV from pyatv's test suite,
+  made stricter here: like a real Apple TV it checks the plugin's Ed25519
+  signatures when pairing and on every connection, and refuses a remote it
+  did not pair with. Checked: PIN pairing with a PIN that starts with zeros
+  (`0042`), wrong-PIN rejection, pair-verify, session start, keys, apps,
+  skip, sleep/wake, pushed power events, volume, and that wrong or tampered
+  keys are refused on both sides.
 - **The built `.qplug` in a Q-SYS host mock** (Controls, Timer, TcpSocket,
-  Crypto, embedded component, `media/` files): layout checks (no control
-  outside a page or overlapping another), pairing through the keypad,
-  reconnect after a restart without PIN, restore from the media file after
-  a redeploy, another Core unable to read the file, unreachable device and
-  recovery, unpair, and use of a raw-bytes `Crypto.Digest` only.
+  Crypto, embedded component, `media/` files):
+  - layout checks: no control outside a page or overlapping another;
+  - pairing through the keypad, then a wrong PIN;
+  - pairing interrupted in the middle of the PIN check, then paired again;
+  - reconnect after a restart without a PIN;
+  - restore from the media file after a redeploy, and another Core unable to
+    read that file;
+  - unreachable device and recovery, and a change of IP address;
+  - FORGET PAIRING: both copies deleted, and still unpaired after a restart;
+  - corrupt data from the network: the session drops and comes back;
+  - a Core without coroutines, without the `Crypto` library, with a
+    `Crypto.Digest` that fails, or without secret storage.
 
-Run them with `sh tests/appletv/run_all.sh` (see the comment at the top of
-the script for what it needs). Rebuild the plugin after editing
-`src/appletv/` with `python3 tools/build_appletv.py`.
+  The mock test runs three times: with network data as it arrives, cut
+  into 1–7 byte pieces, and with several messages arriving at once. It also
+  times every callback the plugin runs. On a desktop PC with the default
+  CPU Slice of 30 ms, the longest one was about 30–60 ms, and only a few
+  milliseconds outside the pairing maths. Without coroutines the PIN check
+  is one step of about 1.2–1.4 s.
+
+Run them with
+`PY=<python with pyatv's dependencies> PYATV=<pyatv source> sh tests/appletv/run_all.sh`
+(see the comment at the top of the script). Rebuild the plugin after
+editing `src/appletv/` with `python3 tools/build_appletv.py`.
 
 ### Not verified on hardware
 
@@ -417,7 +442,9 @@ The fake Apple TV follows the same protocol but is not Apple's code. Points
 to confirm on site:
 
 - **Speed on the Core.** On a desktop PC the PIN check (SRP) takes about
-  1.4 s of CPU time. A Core may be several times slower. This is unmeasured.
+  1.4 s of CPU time, cut into 30 ms steps. A Core may be several times
+  slower, so the PIN check may take several seconds there. This is
+  unmeasured.
 - **Q-SYS details not confirmed in QSC's documentation:** that coroutines
   are available (without them the maths runs in one step and the Core may
   stop it), whether `Crypto.Digest` returns raw bytes (the plugin checks
@@ -428,8 +455,10 @@ to confirm on site:
   - the real device's answer to every message;
   - power feedback on recent tvOS versions;
   - whether PLAY / PAUSE / NEXT / skip act in every app;
-  - what CH +/−, GUIDE, PAGE ▲ and CONTROL CENTER (the protocol's
-    Page Down key) do on each tvOS version and in each app;
+  - what CH +/−, GUIDE and CONTROL CENTER do on each tvOS version and in
+    each app. CONTROL CENTER sends the protocol's *Page Down* key, which
+    pyatv also uses to open Control Center. PAGE ▲ sends *Page Up*: pyatv
+    does not use that key anywhere, so what it does is unknown;
   - that the volume level appears only when the Apple TV controls the
     volume (HDMI-CEC or IR).
 - **Protocol changes.** Apple does not publish this protocol and may change

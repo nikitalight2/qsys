@@ -1,5 +1,5 @@
 -- Nikita Visual Arts – nikitavisual.art
-local U = dofile("/home/user/qsys/tests/appletv/util.lua")
+local U = dofile((arg[0]:match("(.*/)") or "./") .. "util.lua")
 local B = U.load("bigint")
 local f = io.open(os.getenv("BIG_VEC"))
 local lines = {}

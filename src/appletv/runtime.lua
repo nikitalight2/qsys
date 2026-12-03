@@ -200,10 +200,14 @@ function Store.load(ip)
   return nil
 end
 
-function Store.clear(ip)
+function Store.remove_file(ip)
+  if ip and ip ~= "" and os and os.remove then pcall(os.remove, media_path(ip)) end
+end
+
+function Store.clear(...)
   local ctl = secret_ctl()
   if ctl then pcall(function() ctl.String = "" end) end
-  if ip and ip ~= "" then pcall(os.remove, media_path(ip)) end
+  for _, a in ipairs({ ... }) do Store.remove_file(a) end
 end
 
 -- ------------------------------------------------------------------
@@ -262,6 +266,13 @@ local function cancel_retry()
 end
 
 local connect_now   -- forward declaration
+
+-- Deferred connect (start-up, after pairing): never cuts into a pairing
+-- that the user started in the meantime.
+local function connect_later(sec)
+  env.after(sec, function() if not S.pairing then connect_now() end end)
+end
+
 
 local function schedule_retry(delay)
   cancel_retry()
@@ -379,7 +390,7 @@ local function new_client(credentials)
     Controls.DeviceName.String = rec2.name
     S.pairing = false
     Controls.PIN.String = ""
-    env.after(0.5, function() connect_now() end)
+    connect_later(0.5)
   end
   return c
 end
@@ -391,6 +402,13 @@ connect_now = function()
     local old = S.client
     S.client = nil
     old:disconnect("reconnect")
+    Controls.Connected.Boolean = false
+    Controls.WaitingForPin.Boolean = false
+    if S.pairing then
+      S.pairing = false
+      Controls.PIN.String = ""
+      message("Pairing was cancelled. Press PAIR to try again.")
+    end
   end
   if ip() == "" then
     set_status(STATUS_MISSING, "Enter the Apple TV IP address")
@@ -546,14 +564,15 @@ local function need_connection()
 end
 
 Controls.IPAddress.EventHandler = guard(function()
-  local rec = Store.load(ip())
-  if rec then
-    S.record = rec
-  elseif S.record and S.record.ip ~= ip() then
+  local rec = Store.load(ip()) or S.record
+  if rec and ip() ~= "" and rec.ip ~= ip() then
     -- keep the pairing: the Apple TV may simply have a new address
-    S.record.ip = ip()
-    Store.save(S.record)
+    local old = rec.ip
+    rec.ip = ip()
+    Store.save(rec)
+    Store.remove_file(old)
   end
+  S.record = rec
   connect_now()
 end)
 
@@ -574,7 +593,12 @@ Controls.Devices.EventHandler = guard(function(ctl)
     if sel == string.format("%s – %s:%d", e.name, e.ip, e.port) then
       Controls.IPAddress.String = e.ip
       Controls.Port.String = tostring(e.port)
-      if S.record then S.record.ip, S.record.port = e.ip, e.port; Store.save(S.record) end
+      if S.record then
+        local old = S.record.ip
+        S.record.ip, S.record.port = e.ip, e.port
+        Store.save(S.record)
+        if old ~= e.ip then Store.remove_file(old) end
+      end
       connect_now()
       return
     end
@@ -585,7 +609,7 @@ Controls.Pair.EventHandler = guard(start_pairing)
 
 Controls.Unpair.EventHandler = guard(function()
   disconnect_all("pairing removed")
-  Store.clear(ip())
+  Store.clear(ip(), S.record and S.record.ip)
   S.record = nil
   S.apps = {}
   update_apps_ui()
@@ -703,5 +727,5 @@ do
   if not coroutine or not coroutine.create then
     log("Lua coroutines are not available: pairing maths will run in one step")
   end
-  env.after(0.2, connect_now)
+  connect_later(0.2)
 end
