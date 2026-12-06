@@ -13,6 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
+| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.0.0 |
 
 ## Mic Mixer
 
@@ -146,6 +147,8 @@ loaded in Q-SYS Designer or run on a Core. Points to confirm there:
 ```
 plugins/NikitaMicMixer.qplug       Mic Mixer plugin
 plugins/NikitaRGBWSelector.qplug   RGBW Fixture Selector plugin
+plugins/NikitaNECProjector.qplug   NEC NP-PA04UL-B Projector plugin
+plugins/NikitaShelly.qplug         Shelly Gen2+ plugin
 assets/brand/                      logo files used by the plugin and this README
 ```
 
@@ -264,3 +267,104 @@ been run on the projector. To confirm on site:
 
 If something does not behave as expected, turn on the *Debug* property and
 send the debug output together with the Q-SYS Designer version.
+
+## Shelly Gen2+
+
+Control and monitoring of one Shelly Plus (Gen2), Pro, Gen3 or Gen4 device
+over its RPC WebSocket (`ws://<device>/rpc`, TCP 80). Commands are sent at
+once, and every change made on the device (its inputs, the Shelly app,
+scripts, another system) comes back as a notification: no polling.
+
+### Install
+
+1. Copy `plugins/NikitaShelly.qplug` to your Q-SYS plugin folder
+   (`%USERPROFILE%\Documents\QSC\Q-Sys Designer\Plugins` on Windows).
+2. Restart Q-SYS Designer and drag **Nikita Visual Arts → Shelly Gen2+**
+   into the schematic.
+3. Pick the **Model** in the properties (or `<Custom>` and set how many of
+   each component the device has).
+4. On the **Setup** page enter the device address in **Host** and, if
+   authentication is enabled on the Shelly, its password.
+
+### Shelly Presence Gen4
+
+Pick **Shelly Presence Gen4** and set **Presence Zone Count** to the number
+of zones created on the sensor (the main zone is `presencezone:200`).
+
+| Page | Controls |
+|---|---|
+| Presence | Sensor Enable, Tracking LED and Tracked Objects (live track events), Live Track, Calibrate Tilt, Max Tracks, Room Preset, Sensitivity, Radar Power, Mount Height, Mount Position, Flipped, Tilt, Min / Max Height, LED Brightness, Night Mode with its brightness and From / To times, Main Zone, Add Zone, Delete Zone, Errors |
+| Presence (one card per zone) | Name, Presence LED, Objects, Enable, Presence Delay, Absence Delay, ENTER / LEAVE pulses, last Event, Area (JSON list of `[x0, y0, x1, y1]` cells of 0.5 m) |
+| Sensors | Illuminance: Lux, Level (dark / twilight / bright), Dark and Bright thresholds |
+
+After **Add Zone** or **Delete Zone**, change **Presence Zone Count** so the
+plugin has a card for every zone. Radar settings that need a restart light
+**Restart Required** on the Setup page.
+
+### Components
+
+| Page | Component types |
+|---|---|
+| Switches | Output, Toggle, power / energy / voltage / current (models that measure power), energy reset, temperature, errors, Initial State, In Mode, Auto On / Off with delays |
+| Inputs | Type, Invert, State, Percent, Count, last Event, Single / Double / Triple / Long push pulses |
+| Covers | Open, Stop, Close, Position, Slat Position, State, Calibrated, Calibrate, power, Initial State, In Mode, Invert Directions, Swap Inputs, Maxtime Open / Close |
+| Lights | Light, RGB, RGBW, CCT, RGBCCT: Output, Toggle, Brightness, hold-to-dim (Dim Up / Down), Red / Green / Blue, White, Colour Temperature, Mode, Transition, power, Initial State, In Mode |
+| Meters | Power Meter (PM1), Energy Meter (EM1), 3-Phase Meter (EM) with energy and returned energy |
+| Sensors | Temperature, Humidity, Illuminance, Voltmeter, Device Power (battery) |
+| Climate | Wall Display thermostat: Enable, Output, Target, Current, Type |
+| Virtual | Boolean, Number, Text, Enum, Button components created on the Shelly (ids from 200) |
+| Bluetooth | BTHome devices (battery, signal, address, button events) and sensors relayed by a Shelly gateway |
+| Setup | Host, Password, Connected, Reconnect, device name, model, firmware, MAC, network, uptime, profile, Restart Required, Reboot, firmware Update, and the list of components found on the device |
+
+Every control has an optional pin (enable it in the Control Pins list).
+
+### Properties
+
+| Property | Default | What it does |
+|---|---|---|
+| Model | `<Custom>` | Fills the component counts. A model with several profiles (switch / cover, light / RGB / RGBW…) has one entry per profile: it must match the profile set on the device. |
+| Knob Debounce | on | Sends only the value a knob settles on. |
+| Switch Count … Thermostat Count, Power Metering, Presence Sensor | | Only on `<Custom>`. |
+| Presence Zone Count | 1 | Number of presence zones (Presence model or Presence Sensor). |
+| Sensor Add-on, Add-on … Count | off / 0 | Peripherals of the Sensor Add-on (ids from 100). |
+| Boolean / Number / Text / Enum / Button Count | 0 | Virtual components (ids from 200). |
+| BTHome Device / Sensor Count | 0 | Bluetooth devices and sensors (ids from 200). |
+| Debug Print | None | Prints RX, TX or the plugin's calls to the debug output. |
+
+### Status
+
+| Status | When |
+|---|---|
+| OK | Connected, every component of the model found, no errors. |
+| Missing | `Connecting to …`, `Reading the device`, `… does not answer`, `Connection closed by …`. The plugin retries every 5 s; a device silent for 20 s is treated as disconnected. |
+| Fault | `IP address is not set`, `Invalid port in …`, `The device requires a password`, `Password refused by the device` (never retried until the password, host or Reconnect changes), `Not on the device: …` (model or profile does not match). |
+| Compromised | A component reports errors, for example `switch:0 overpower` or `presence overtemp_sensor`. |
+
+Up to three commands are in flight at a time. A command the device refuses,
+or does not answer within 5 s, puts the control back to what the device
+reports. The password is moved to hidden storage and shown masked.
+
+### Not verified on hardware
+
+Version 1.0.0 was checked with a Lua 5.3 syntax check and an offline mock of
+the Q-SYS plugin host and a simulated Shelly (WebSocket handshake and
+framing, digest SHA-256 authentication, notifications, commands, time-outs,
+reconnection, model check, and the layout of every model's pages). It has
+not been loaded in Q-SYS Designer or run against a real Shelly yet. To
+confirm on site:
+
+- the plugin loads and the pages look right in Q-SYS Designer;
+- connection and password with your firmware;
+- the component counts of the presets: only the Presence Gen4 list comes
+  from Shelly's API documentation; the other presets are from general
+  knowledge of the models. The Setup page shows what the device really
+  has, and **Status** names any component the model expects but the device
+  does not have; use `<Custom>` if a preset is wrong;
+- the default area of a zone created with **Add Zone** (`[[-4, 6, 4, 0]]`)
+  is an assumption: edit the zone's **Area** afterwards.
+
+If something does not behave as expected, set **Debug Print** to *All* and
+send the debug output together with the Q-SYS Designer version.
+
+---
+Nikita Visual Arts – nikitavisual.art
