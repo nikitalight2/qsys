@@ -16,8 +16,8 @@
 
 PluginInfo = {
   Name = "Nikita Visual Arts~Shelly Gen2+",
-  Version = "1.1.0",
-  BuildVersion = "1.1.0.0",
+  Version = "1.1.1",
+  BuildVersion = "1.1.1.0",
   Id = "890c6e01-8db3-4562-bd31-4eb005047c84",
   Author = "Nikita Visual Arts – nikitavisual.art",
   Description = "Shelly Plus / Pro / Gen3 / Gen4 control over the RPC WebSocket: switches, inputs, covers, lights, meters, sensors, presence zones, thermostat, virtual and BTHome components. Nikita Visual Arts – nikitavisual.art",
@@ -1643,14 +1643,53 @@ if Controls then
 
   -- ---------- Reading the device ----------
   local function readAll(onDone)
+    local function finish()
+      detect()
+      if onDone then onDone() end
+      applyAll()
+    end
+    -- Components the model expects but the full reads did not return are asked one by one.
+    local function readMissing()
+      local pending = 0
+      local function one() pending = pending - 1; if pending == 0 then finish() end end
+      for _, inst in ipairs(PLAN.instances) do
+        if status[inst.key] == nil and config[inst.key] == nil then
+          local params = (not inst.noid) and { id = inst.id } or nil
+          pending = pending + 2
+          rpc(inst.ns .. ".GetStatus", params, function(res)
+            if type(res) == "table" then status[inst.key] = res end
+            one()
+          end)
+          rpc(inst.ns .. ".GetConfig", params, function(res)
+            if type(res) == "table" then config[inst.key] = res end
+            one()
+          end)
+        end
+      end
+      if pending == 0 then finish() end
+    end
+    -- Dynamic components (presence zones, virtual and BTHome components) may be
+    -- missing from Shelly.GetStatus / GetConfig: read them with Shelly.GetComponents.
+    local function readDynamic(offset)
+      rpc("Shelly.GetComponents", { offset = offset, dynamic_only = true, include = { "config", "status" } }, function(res)
+        local n = 0
+        if type(res) == "table" and type(res.components) == "table" then
+          for _, c in ipairs(res.components) do
+            n = n + 1
+            if type(c) == "table" and type(c.key) == "string" then
+              if type(c.status) == "table" and status[c.key] == nil then status[c.key] = c.status end
+              if type(c.config) == "table" and config[c.key] == nil then config[c.key] = c.config end
+            end
+          end
+        end
+        local total = type(res) == "table" and tonumber(res.total) or 0
+        if n > 0 and offset + n < total and offset < 2000 then readDynamic(offset + n) else readMissing() end
+      end)
+    end
     local got = 0
     local function done()
       got = got + 1
-      if got == 2 then
-        detect()
-        if onDone then onDone() end
-        applyAll()
-      end
+      if got == 2 then readDynamic(0) end
     end
     rpc("Shelly.GetConfig", nil, function(res, err)
       if type(res) == "table" then config = res end

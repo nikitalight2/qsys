@@ -13,7 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
-| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.1.0 |
+| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.1.1 |
 
 ## Mic Mixer
 
@@ -318,6 +318,16 @@ devices that answer as Gen2 or newer (Gen1 devices are ignored).
 There is no mDNS: devices on another network are found only when their range
 is entered in **Scan Range**.
 
+### What changed in 1.1.1
+
+- Fixed: on a real Shelly Presence Gen4 the presence zones (dynamic
+  components) were missing from `Shelly.GetStatus` / `Shelly.GetConfig`, so
+  Status showed `Not on the device: presencezone:200` and the zone controls
+  stayed disabled. The plugin now also reads dynamic components with
+  `Shelly.GetComponents` (page by page), and asks any component still
+  missing directly (for example `PresenceZone.GetStatus`) before reporting it
+  as not on the device.
+
 ### What changed in 1.1.0
 
 - Network discovery: Scan Network, Scan Range, Scanning, Scan Progress,
@@ -388,11 +398,13 @@ reports. The password is moved to hidden storage and shown masked.
 
 ### Not verified on hardware
 
-Versions 1.0.0 and 1.1.0 were checked with a Lua 5.3 syntax check and an offline mock of
+Versions 1.0.0 to 1.1.1 were checked with a Lua 5.3 syntax check and an offline mock of
 the Q-SYS plugin host and a simulated Shelly (WebSocket handshake and
 framing, digest SHA-256 authentication, notifications, commands, time-outs,
-reconnection, model check, and the layout of every model's pages). It has
-not been loaded in Q-SYS Designer or run against a real Shelly yet. To
+reconnection, model check, and the layout of every model's pages). Version 1.1.0 was then run in Q-SYS Designer 10.5 (emulation) against a
+real Shelly Presence Gen4: it connected and showed live tracking, which
+revealed the missing-zone problem fixed in 1.1.1. Version 1.1.1 has not
+been run against the device yet. To
 confirm on site:
 
 - the plugin loads and the pages look right in Q-SYS Designer;
