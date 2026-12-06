@@ -16,8 +16,8 @@
 
 PluginInfo = {
   Name = "Nikita Visual Arts~Shelly Gen2+",
-  Version = "1.0.0",
-  BuildVersion = "1.0.0.0",
+  Version = "1.1.0",
+  BuildVersion = "1.1.0.0",
   Id = "890c6e01-8db3-4562-bd31-4eb005047c84",
   Author = "Nikita Visual Arts – nikitavisual.art",
   Description = "Shelly Plus / Pro / Gen3 / Gen4 control over the RPC WebSocket: switches, inputs, covers, lights, meters, sensors, presence zones, thermostat, virtual and BTHome components. Nikita Visual Arts – nikitavisual.art",
@@ -636,6 +636,8 @@ SETUP_CONTROLS = {
   { "Device Name", "text" }, { "Device Model", "textOut" }, { "Firmware", "textOut" }, { "MAC Address", "textOut" },
   { "Network", "textOut" }, { "Uptime", "textOut" }, { "Profile", "combo" }, { "Restart Required", "led" },
   { "Reboot", "trigger" }, { "Update Available", "textOut" }, { "Update", "trigger" }, { "Detected Components", "textOut" },
+  { "Scan", "trigger" }, { "Scan Range", "text" }, { "Scanning", "led" }, { "Scan Progress", "textOut" },
+  { "Found Devices", "combo" }, { "Auto Follow", "toggle" },
 }
 
 function GetControls(props)
@@ -643,6 +645,9 @@ function GetControls(props)
     { Name = "Status", ControlType = "Indicator", IndicatorType = "Status", Count = 1, UserPin = true, PinStyle = "Output" },
     -- Hidden storage of the device password (never shown, no pin).
     { Name = "Password Store", ControlType = "Text", Count = 1, UserPin = false, PinStyle = "None" },
+    -- Hidden storage of the followed device id and of the first start.
+    { Name = "Device Id Store", ControlType = "Text", Count = 1, UserPin = false, PinStyle = "None" },
+    { Name = "Discovery Init", ControlType = "Text", Count = 1, UserPin = false, PinStyle = "None" },
   }
   for _, s in ipairs(SETUP_CONTROLS) do table.insert(ctls, controlDef(s[1], { ctl = s[2] })) end
   for _, inst in ipairs(BuildPlan(props).instances) do
@@ -747,8 +752,12 @@ function GetControlLayout(props)
   local cards = {}
   if page == "Setup" then
     local s = function(n, c) return { n = n, ctl = c } end
-    table.insert(cards, { title = "Connection", rows = rows({ s("Host", "text"), s("Password", "text"), s("Connected", "led"), s("Reconnect", "trigger") }) })
-    table.insert(cards, { title = "Device", rows = rows({
+    table.insert(cards, { title = "Connection", col = 1, rows = rows({ s("Host", "text"), s("Password", "text"), s("Connected", "led"), s("Reconnect", "trigger") }) })
+    table.insert(cards, { title = "Discovery", col = 1, rows = rows({
+      { n = "Scan", ctl = "trigger", grp = "scan", leg = "SCAN NETWORK" }, { n = "Auto Follow", ctl = "toggle", grp = "scan", leg = "AUTO FOLLOW" },
+      s("Scan Range", "text"), s("Scanning", "led"), s("Scan Progress", "textOut"), s("Found Devices", "combo"),
+    }) })
+    table.insert(cards, { title = "Device", col = 2, rows = rows({
       s("Device Name", "text"), s("Device Model", "textOut"), s("Firmware", "textOut"), s("MAC Address", "textOut"),
       s("Network", "textOut"), s("Uptime", "textOut"), s("Profile", "combo"), s("Restart Required", "led"),
       { n = "Reboot", ctl = "trigger", grp = "dev", leg = "REBOOT" }, { n = "Update", ctl = "trigger", grp = "dev", leg = "UPDATE FIRMWARE" },
@@ -756,7 +765,7 @@ function GetControlLayout(props)
     }) })
     for _, c in ipairs(cards) do
       c.name = function(f) return f.n end
-      c.pretty = function(f) return (c.title == "Connection" and "Connection~" or "Device~") .. f.n end
+      c.pretty = function(f) return c.title .. "~" .. f.n end
     end
   elseif page ~= "About" then
     for _, inst in ipairs(plan.instances) do
@@ -780,17 +789,27 @@ function GetControlLayout(props)
   local barY = HEADER + GAP
   local topY = barY + 28 + GAP
   local positions = {}
-  for i in ipairs(cards) do positions[i] = { M + ((i - 1) % cols) * (CW + GAP), 0 } end
-  -- Row heights: every card of a grid row takes the tallest height.
-  local rowH, rowOf = {}, {}
-  for i, c in ipairs(cards) do
-    local r = math.floor((i - 1) / cols)
-    rowOf[i] = r
-    rowH[r] = math.max(rowH[r] or 0, cardHeight(c.rows))
-  end
   local yy = topY
-  local rowY = {}
-  for r = 0, math.floor((#cards - 1) / cols) do rowY[r] = yy; yy = yy + (rowH[r] or 0) + GAP end
+  if cards[1] and cards[1].col then
+    -- Cards with a fixed column are stacked in that column.
+    local colY = {}
+    for i, c in ipairs(cards) do
+      local y = colY[c.col] or topY
+      positions[i] = { M + (c.col - 1) * (CW + GAP), y }
+      colY[c.col] = y + cardHeight(c.rows) + GAP
+      yy = math.max(yy, colY[c.col])
+    end
+  else
+    -- Grid: every card of a grid row takes the row's tallest height.
+    local rowH = {}
+    for i, c in ipairs(cards) do
+      local r = math.floor((i - 1) / cols)
+      rowH[r] = math.max(rowH[r] or 0, cardHeight(c.rows))
+    end
+    local rowY = {}
+    for r = 0, math.floor((#cards - 1) / cols) do rowY[r] = yy; yy = yy + (rowH[r] or 0) + GAP end
+    for i in ipairs(cards) do positions[i] = { M + ((i - 1) % cols) * (CW + GAP), rowY[math.floor((i - 1) / cols)] } end
+  end
 
   local H
   if page == "About" then
@@ -816,8 +835,7 @@ function GetControlLayout(props)
   layout["Status"] = { PrettyName = "Status", Style = "Text", FontSize = 9, HTextAlign = "Center", Position = { M + 60, barY }, Size = { W - 2 * M - 60, 28 } }
 
   for i, c in ipairs(cards) do
-    local pos = { positions[i][1], rowY[rowOf[i]] }
-    card(pos[1], pos[2], c.title, c.rows, c.name, c.pretty, cardHeight(c.rows))
+    card(positions[i][1], positions[i][2], c.title, c.rows, c.name, c.pretty, cardHeight(c.rows))
   end
 
   if page == "Setup" then
@@ -1145,10 +1163,11 @@ if Controls then
   local ST_OK, ST_COMPROMISED, ST_FAULT, ST_MISSING, ST_INIT = 0, 1, 2, 4, 5
   local statusFault = nil              -- fixed fault message (config / auth)
   local linkText = ""                  -- connection message
+  local searching = false              -- a network search for the device is running
   local function refreshStatus()
     local s = C("Status")
     if statusFault then s.Value = ST_FAULT; s.String = statusFault; return end
-    if not connected then s.Value = ST_MISSING; s.String = linkText; return end
+    if not connected then s.Value = searching and ST_INIT or ST_MISSING; s.String = linkText; return end
     if #missingKeys > 0 then
       s.Value = ST_FAULT; s.String = "Not on the device: " .. table.concat(missingKeys, ", "); return
     end
@@ -1170,6 +1189,8 @@ if Controls then
   local host, port = "", 80
   local authBlocked = false
   local reconnectAt = nil
+  local connectFails = 0               -- connection attempts that failed in a row
+  local startScan, discoveryOnDevice   -- forward declarations (network discovery)
 
   local onFrameText                    -- forward declaration
   local onOpen, closeLink
@@ -1269,6 +1290,7 @@ if Controls then
       pcall(function() s:Disconnect() end)
     end
     local wasOpen = wsState == "open"
+    if reason and not connected then connectFails = connectFails + 1 end
     wsState = "idle"
     rx, fragments = "", nil
     for id, r in pairs(inflight) do inflight[id] = nil end
@@ -1302,6 +1324,12 @@ if Controls then
     statusFault = nil
     reconnectAt = nil
     local h, p, err = parseHost(C("Host").String)
+    if not h and err == "IP address is not set" and startScan then
+      -- No address: look for Shelly devices on the network instead.
+      host = ""
+      if not startScan("auto") then setFault(err) end
+      return
+    end
     if err then setFault(err); return end
     if authBlocked then return end
     host, port = h, p
@@ -1312,6 +1340,7 @@ if Controls then
     local s = TcpSocket.New()
     s.ReadTimeout = 0
     s.WriteTimeout = 5
+    s.ReconnectTimeout = 0             -- reconnection is driven by the plugin
     sock = s
     s.EventHandler = function(so, evt, err)
       if so ~= sock then return end
@@ -1641,6 +1670,8 @@ if Controls then
     lastKeepalive = now()
     rpc("Shelly.GetDeviceInfo", nil, function(res, err)
       if type(res) ~= "table" then closeLink(host .. " does not answer"); return end
+      connectFails = 0
+      if discoveryOnDevice and discoveryOnDevice(res) then return end
       deviceInfo = res
       profiles = {}
       readAll(function()
@@ -1908,11 +1939,276 @@ if Controls then
     for _, f in ipairs(inst.fields) do bind(inst, f) end
   end
 
+  -- ---------- Network discovery ----------
+  -- Shelly Gen2+ devices answer GET http://<ip>/shelly without a password
+  -- (id, mac, model, gen, app, auth_en). The sweep asks every address of the range.
+  local SCAN_PARALLEL, SCAN_MAX, SCAN_RETRY, SCAN_STALL = 16, 1024, 60, 10
+  local scan = nil                     -- running sweep
+  local found, foundByChoice = {}, {}
+  local lastAutoScan = -1e9
+  local adoptNext, pendingWrong = false, false
+  local scanReply, scanFinish
+
+  local function ipNum(s)
+    local a, b, c, d = tostring(s or ""):match("^%s*(%d+)%.(%d+)%.(%d+)%.(%d+)%s*$")
+    if not a then return nil end
+    a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+    if a > 255 or b > 255 or c > 255 or d > 255 then return nil end
+    return ((a * 256 + b) * 256 + c) * 256 + d
+  end
+  local function ipStr(n) return string.format("%d.%d.%d.%d", (n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255) end
+  local function maskOf(bits) return (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF end
+
+  -- The Core's own addresses and the networks it is on (/24 for wide networks).
+  local function localNets()
+    local nets, own, seen = {}, {}, {}
+    local ok, ifs = pcall(function() return Network.Interfaces() end)
+    if not ok or type(ifs) ~= "table" then return nets, own end
+    for _, it in ipairs(ifs) do
+      local a, m = ipNum(it.Address), ipNum(it.Netmask)
+      if a and a ~= 0 and (a >> 24) ~= 127 then
+        own[a] = true
+        local bits = 0
+        if m then for i = 31, 0, -1 do if (m >> i) & 1 == 1 then bits = bits + 1 else break end end end
+        if bits < 22 or bits > 30 then bits = 24 end
+        local net = ipStr(a & maskOf(bits)) .. "/" .. bits
+        if not seen[net] then seen[net] = true; table.insert(nets, net) end
+      end
+    end
+    return nets, own
+  end
+
+  -- "192.168.1.0/24", "192.168.1.10-60", "10.0.0.5-10.0.1.20", "10.0.0.7", separated by commas.
+  local function parseRange(text, own)
+    local list, seen = {}, {}
+    local tooLarge = "Scan range is too large (at most " .. SCAN_MAX .. " addresses)"
+    text = tostring(text or ""):gsub("%s*%-%s*", "-"):gsub("%s*/%s*", "/")
+    for item in text:gmatch("[^,;%s]+") do
+      local lo, hi
+      local base, bits = item:match("^([%d%.]+)/(%d+)$")
+      if base then
+        local a, b = ipNum(base), tonumber(bits)
+        if not a or not b or b < 16 or b > 32 then return nil, "Bad scan range: " .. item end
+        lo = a & maskOf(b); hi = lo | (~maskOf(b) & 0xFFFFFFFF)
+        if b <= 30 then lo, hi = lo + 1, hi - 1 end
+      else
+        local x, y = item:match("^([%d%.]+)%-([%d%.]+)$")
+        if x then
+          lo = ipNum(x)
+          if y:find(".", 1, true) then hi = ipNum(y)
+          elseif lo and tonumber(y) and tonumber(y) <= 255 then hi = (lo & 0xFFFFFF00) | tonumber(y) end
+        else
+          lo = ipNum(item); hi = lo
+        end
+        if not lo or not hi or hi < lo then return nil, "Bad scan range: " .. item end
+      end
+      if hi - lo + 1 > SCAN_MAX then return nil, tooLarge end
+      for n = lo, hi do
+        if not seen[n] and not own[n] then
+          seen[n] = true
+          table.insert(list, n)
+          if #list > SCAN_MAX then return nil, tooLarge end
+        end
+      end
+    end
+    if #list == 0 then return nil, "Scan range is empty" end
+    return list
+  end
+
+  local function devLabel(d)
+    return string.format("%s · %s%s", d.app ~= "" and d.app or (d.model ~= "" and d.model or d.id), d.ip, d.auth and " · password" or "")
+  end
+
+  local function updateFoundChoices()
+    table.sort(found, function(a, b) return a.n < b.n end)
+    local choices, current = {}, ""
+    local cur = parseHost(C("Host").String)
+    foundByChoice = {}
+    for _, d in ipairs(found) do
+      local l = devLabel(d)
+      foundByChoice[l] = d
+      table.insert(choices, l)
+      if d.ip == cur and current == "" then current = l end
+    end
+    C("Found Devices").Choices = choices
+    C("Found Devices").String = current
+  end
+
+  local function selectDevice(d)
+    C("Host").String = d.ip
+    C("Device Id Store").String = d.id
+    C("Found Devices").String = devLabel(d)
+    adoptNext, pendingWrong = false, false
+    authBlocked = false
+    auth = nil
+    connectFails = 0
+    connect()
+  end
+
+  local function scanProgress(my)
+    C("Scan Progress").String = string.format("%s · %d / %d · %d found", my.rangeText, my.done, #my.list, #my.found)
+  end
+
+  local function scanPump(my)
+    while scan == my and my.active < SCAN_PARALLEL and my.nextI <= #my.list do
+      local ip = ipStr(my.list[my.nextI])
+      my.nextI = my.nextI + 1
+      my.active = my.active + 1
+      local answered = false
+      local ok = pcall(HttpClient.Download, {
+        Url = "http://" .. ip .. "/shelly",
+        Timeout = 2,
+        EventHandler = function(_, code, data)
+          if answered then return end
+          answered = true
+          scanReply(my, ip, code, data)
+        end,
+      })
+      if not ok and not answered then answered = true; scanReply(my, ip, nil, nil) end
+    end
+  end
+
+  function scanReply(my, ip, code, data)
+    if scan ~= my then return end
+    my.active = my.active - 1
+    my.done = my.done + 1
+    my.last = now()
+    if code == 200 and type(data) == "string" then
+      local d = decode(data)
+      if type(d) == "table" and type(d.gen) == "number" and d.gen >= 2 and type(d.id) == "string" and d.id ~= "" then
+        fn("Discovery: %s (%s) at %s", d.id, tostring(d.app), ip)
+        table.insert(my.found, {
+          ip = ip, n = ipNum(ip), id = d.id, gen = d.gen, auth = d.auth_en == true,
+          app = type(d.app) == "string" and d.app or "", model = type(d.model) == "string" and d.model or "",
+        })
+      end
+    end
+    scanProgress(my)
+    if my.done >= #my.list then scanFinish(my) else scanPump(my) end
+  end
+
+  -- After a sweep: follow the saved device, or pick the only device when no address is set.
+  local function autoPick()
+    local want = C("Device Id Store").String or ""
+    local cur = parseHost(C("Host").String)
+    if want ~= "" and cur ~= nil and C("Auto Follow").Boolean then
+      if connected and deviceInfo and deviceInfo.id == want then pendingWrong = false; return end
+      local match = nil
+      for _, d in ipairs(found) do
+        if d.id == want then
+          if d.ip == cur and not pendingWrong then return end
+          if d.ip ~= cur then match = match or d end
+        end
+      end
+      if match then
+        print(string.format("Shelly %s found at %s", want, match.ip))
+        selectDevice(match)
+      elseif pendingWrong then
+        -- The saved device is gone: keep the device that answers at the address.
+        print(string.format("Shelly %s not found on the network, using the device at %s", want, cur))
+        pendingWrong = false
+        adoptNext = true
+        connect()
+      end
+      return
+    end
+    if cur == nil and wsState == "idle" then
+      if #found == 1 then
+        print(string.format("Shelly %s found at %s", found[1].id, found[1].ip))
+        selectDevice(found[1])
+      elseif #found > 1 then
+        linkText = #found .. " Shelly devices found – pick one in Found Devices"
+      else
+        linkText = "No Shelly device found – enter the IP address or a scan range"
+      end
+    end
+  end
+
+  function scanFinish(my)
+    if scan ~= my then return end
+    scan = nil
+    searching = false
+    if my.kind ~= "manual" then lastAutoScan = now() end   -- the 60 s pause counts from the end
+    C("Scanning").Boolean = false
+    found = my.found
+    updateFoundChoices()
+    local n = #found
+    C("Scan Progress").String = string.format("%s · %s", my.rangeText,
+      n == 0 and "no Shelly device found" or (n == 1 and "1 Shelly device found" or (n .. " Shelly devices found")))
+    autoPick()
+    refreshStatus()
+  end
+
+  -- kind: "auto" (no address), "follow" (look for the saved device), "startup", "manual".
+  function startScan(kind)
+    if type(HttpClient) ~= "table" or type(HttpClient.Download) ~= "function" then
+      C("Scan Progress").String = "Network search is not available on this system"
+      return false
+    end
+    local nets, own = localNets()
+    local rangeText = C("Scan Range").String or ""
+    if rangeText:match("^%s*$") then rangeText = table.concat(nets, ", ") end
+    local list, err = parseRange(rangeText, own)
+    if not list then
+      C("Scan Progress").String = (rangeText == "") and "Network address of the Core is unknown – enter a scan range" or err
+      return false
+    end
+    if kind ~= "manual" then lastAutoScan = now() end
+    local my = { kind = kind, list = list, rangeText = rangeText, nextI = 1, active = 0, done = 0, found = {}, last = now() }
+    scan = my
+    C("Scanning").Boolean = true
+    if kind == "auto" or kind == "follow" then
+      searching = true
+      if not connected then
+        local want = C("Device Id Store").String or ""
+        linkText = (kind == "follow" and want ~= "") and ("Searching the network for " .. want) or "Searching the network for Shelly devices"
+      end
+    end
+    refreshStatus()
+    scanProgress(my)
+    scanPump(my)
+    return true
+  end
+
+  -- Called with Shelly.GetDeviceInfo on every connection. Returns true when the link was dropped.
+  function discoveryOnDevice(res)
+    local id = type(res.id) == "string" and res.id or ""
+    local want = C("Device Id Store").String or ""
+    if id == "" or id == want then pendingWrong = false; return false end
+    if want == "" or adoptNext or not C("Auto Follow").Boolean then
+      adoptNext = false
+      if want ~= "" or C("Auto Follow").Boolean then C("Device Id Store").String = id end
+      return false
+    end
+    -- Another device answers at the address: look for the saved one.
+    if not startScan("follow") then C("Device Id Store").String = id; return false end
+    print(string.format("Shelly %s answers at %s instead of %s, searching the network", id, host, want))
+    pendingWrong = true
+    closeLink("Another Shelly (" .. id .. ") answers at " .. host, true)
+    linkText = "Searching the network for " .. want
+    refreshStatus()
+    return true
+  end
+
   -- Setup page controls.
   C("Host").EventHandler = function()
+    C("Device Id Store").String = ""
+    adoptNext, pendingWrong = false, false
+    connectFails = 0
     authBlocked = false
     auth = nil
     connect()
+  end
+  C("Scan").EventHandler = function() startScan("manual") end
+  C("Scan Range").EventHandler = function() startScan("manual") end
+  C("Found Devices").EventHandler = function(c)
+    local d = foundByChoice[c.String or ""]
+    if d then selectDevice(d) end
+  end
+  C("Auto Follow").EventHandler = function(c)
+    if c.Boolean and connected and deviceInfo and type(deviceInfo.id) == "string" then
+      C("Device Id Store").String = deviceInfo.id
+    end
   end
   C("Reconnect").EventHandler = function()
     authBlocked = false
@@ -1958,6 +2254,17 @@ if Controls then
     if (wsState == "connecting" or wsState == "handshake") and t - connectStarted > 10 then
       closeLink(host .. " does not answer")
     end
+    -- Network discovery: a sweep that stopped getting answers ends; the saved device is
+    -- looked for after two failed connections; with no address the search repeats.
+    if scan and t - scan.last > SCAN_STALL then scanFinish(scan) end
+    if not scan and t - lastAutoScan >= SCAN_RETRY and not connected then
+      local hostEmpty = (C("Host").String or ""):match("^%s*$") ~= nil
+      if hostEmpty and wsState == "idle" then
+        startScan("auto")
+      elseif not hostEmpty and connectFails >= 2 and C("Auto Follow").Boolean and (C("Device Id Store").String or "") ~= "" then
+        startScan("follow")
+      end
+    end
     if wsState == "open" then
       for id, r in pairs(inflight) do
         if t - r.sent > 5 then
@@ -1989,6 +2296,15 @@ if Controls then
   setConnected(false)
   disableAll()
   C("Detected Components").String = ""
+  if (C("Discovery Init").String or "") == "" then
+    C("Auto Follow").Boolean = true    -- on by default for a new plugin
+    C("Discovery Init").String = "1"
+  end
+  C("Scanning").Boolean = false
+  C("Scan Progress").String = ""
+  C("Found Devices").Choices = {}
+  C("Found Devices").String = ""
   tick:Start(0.5)
   connect()
+  if not scan then startScan("startup") end
 end

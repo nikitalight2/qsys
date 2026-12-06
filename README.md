@@ -13,7 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
-| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.0.0 |
+| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.1.0 |
 
 ## Mic Mixer
 
@@ -283,8 +283,49 @@ scripts, another system) comes back as a notification: no polling.
    into the schematic.
 3. Pick the **Model** in the properties (or `<Custom>` and set how many of
    each component the device has).
-4. On the **Setup** page enter the device address in **Host** and, if
-   authentication is enabled on the Shelly, its password.
+4. Leave **Host** empty to let the plugin find the device on the network
+   (see below), or enter its address. If authentication is enabled on the
+   Shelly, enter its password.
+5. Press **F5** (Run) or send the design to the Core: the plugin only talks
+   to the device while the design runs. In design mode the pages show the
+   controls, but they stay empty.
+
+### Finding devices on the network
+
+The plugin looks for Shelly devices by itself: it asks every address of the
+network for `http://<address>/shelly`, 16 addresses at a time, and keeps the
+devices that answer as Gen2 or newer (Gen1 devices are ignored).
+
+- **Host empty**: the search starts when the design runs. With one device
+  found, the plugin connects to it. With several, **Status** says how many
+  were found: pick one in **Found Devices**. With none, the search repeats
+  every 60 s.
+- **Found Devices**: every device found (model and address, `password` when
+  authentication is on). Picking one connects to it.
+- **Scan Network**: searches again. **Scanning** is lit and **Scan
+  Progress** counts the addresses while it runs.
+- **Scan Range**: empty means the Core's own networks (`/24` for a network
+  wider than `/22`). Otherwise a list such as `192.168.1.0/24`,
+  `192.168.1.20-60`, `10.0.0.250-10.0.1.10`, `10.0.0.7`, separated by
+  commas, at most 1024 addresses. Enter a range to search a routed subnet.
+- **Auto Follow** (on by default): the plugin remembers the device's id. If
+  the device stops answering (two failed connections) or another device
+  answers at the address, it searches again and follows the device to its
+  new address, at most once every 60 s. If the device is not found anywhere
+  and another one answers at the address, that one is kept. Typing an
+  address in **Host** forgets the remembered device.
+
+There is no mDNS: devices on another network are found only when their range
+is entered in **Scan Range**.
+
+### What changed in 1.1.0
+
+- Network discovery: Scan Network, Scan Range, Scanning, Scan Progress,
+  Found Devices and Auto Follow on the Setup page.
+- With an empty **Host** the plugin searches instead of reporting
+  `IP address is not set`.
+- The TCP socket's own reconnection is turned off; the plugin reconnects
+  every 5 s by itself as before.
 
 ### Shelly Presence Gen4
 
@@ -314,7 +355,7 @@ plugin has a card for every zone. Radar settings that need a restart light
 | Climate | Wall Display thermostat: Enable, Output, Target, Current, Type |
 | Virtual | Boolean, Number, Text, Enum, Button components created on the Shelly (ids from 200) |
 | Bluetooth | BTHome devices (battery, signal, address, button events) and sensors relayed by a Shelly gateway |
-| Setup | Host, Password, Connected, Reconnect, device name, model, firmware, MAC, network, uptime, profile, Restart Required, Reboot, firmware Update, and the list of components found on the device |
+| Setup | Host, Password, Connected, Reconnect, the Discovery card, device name, model, firmware, MAC, network, uptime, profile, Restart Required, Reboot, firmware Update, and the list of components found on the device |
 
 Every control has an optional pin (enable it in the Control Pins list).
 
@@ -336,8 +377,9 @@ Every control has an optional pin (enable it in the Control Pins list).
 | Status | When |
 |---|---|
 | OK | Connected, every component of the model found, no errors. |
-| Missing | `Connecting to …`, `Reading the device`, `… does not answer`, `Connection closed by …`. The plugin retries every 5 s; a device silent for 20 s is treated as disconnected. |
-| Fault | `IP address is not set`, `Invalid port in …`, `The device requires a password`, `Password refused by the device` (never retried until the password, host or Reconnect changes), `Not on the device: …` (model or profile does not match). |
+| Initializing | `Searching the network for …` while a search for the device runs. |
+| Missing | `N Shelly devices found – pick one in Found Devices`, `No Shelly device found – …`, `Connecting to …`, `Reading the device`, `… does not answer`, `Connection closed by …`. The plugin retries every 5 s; a device silent for 20 s is treated as disconnected. |
+| Fault | `IP address is not set` (only when the network search is not available), `Invalid port in …`, `The device requires a password`, `Password refused by the device` (never retried until the password, host or Reconnect changes), `Not on the device: …` (model or profile does not match). |
 | Compromised | A component reports errors, for example `switch:0 overpower` or `presence overtemp_sensor`. |
 
 Up to three commands are in flight at a time. A command the device refuses,
@@ -346,7 +388,7 @@ reports. The password is moved to hidden storage and shown masked.
 
 ### Not verified on hardware
 
-Version 1.0.0 was checked with a Lua 5.3 syntax check and an offline mock of
+Versions 1.0.0 and 1.1.0 were checked with a Lua 5.3 syntax check and an offline mock of
 the Q-SYS plugin host and a simulated Shelly (WebSocket handshake and
 framing, digest SHA-256 authentication, notifications, commands, time-outs,
 reconnection, model check, and the layout of every model's pages). It has
@@ -361,7 +403,12 @@ confirm on site:
   has, and **Status** names any component the model expects but the device
   does not have; use `<Custom>` if a preset is wrong;
 - the default area of a zone created with **Add Zone** (`[[-4, 6, 4, 0]]`)
-  is an assumption: edit the zone's **Area** afterwards.
+  is an assumption: edit the zone's **Area** afterwards;
+- network discovery (1.1.0) was tested only against a simulated network.
+  Not verified: how `HttpClient` reports an address where nothing answers
+  (the plugin also ends a search 10 s after the last answer), the addresses
+  `Network.Interfaces()` returns on a Core with several network ports, and
+  whether the search works in Q-SYS Designer's emulation mode.
 
 If something does not behave as expected, set **Debug Print** to *All* and
 send the debug output together with the Q-SYS Designer version.
