@@ -189,7 +189,7 @@ export class CueEngine {
    * pressed again if still active; with resync (after a seek/stop/song switch
    * while paused) active cues are re-triggered when the option is on.
    */
-  resumePlan(pos: number, releasedOnPause: ReadonlySet<string>, resync: boolean, retrigger: boolean): Cue[] {
+  resumePlan(pos: number, releasedOnPause: { has(id: string): boolean }, resync: boolean, retrigger: boolean): Cue[] {
     const active = this.activeLayerCues(pos);
     return active.filter((c) => releasedOnPause.has(c.id) || (resync && retrigger));
   }

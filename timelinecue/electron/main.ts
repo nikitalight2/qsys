@@ -142,8 +142,10 @@ function createWindow(): void {
   win.on('closed', () => { win = null; });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  if (devUrl) void win.loadURL(devUrl);
-  else void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  // Automated tests start the app with TIMELINECUE_AUTOMATION=1 to get a scripting hook.
+  const automation = process.env.TIMELINECUE_AUTOMATION === '1';
+  if (devUrl) void win.loadURL(automation ? `${devUrl}?automation=1` : devUrl);
+  else void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), automation ? { query: { automation: '1' } } : undefined);
 }
 
 function clearRecovery(): void {
@@ -242,6 +244,7 @@ function registerIpc(): void {
 }
 
 app.setAppUserModelId('art.nikitavisual.timelinecue');
+if (process.env.TIMELINECUE_USER_DATA) app.setPath('userData', process.env.TIMELINECUE_USER_DATA);
 app.whenReady().then(() => {
   registerIpc();
   buildMenu();

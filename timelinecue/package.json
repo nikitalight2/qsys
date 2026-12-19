@@ -17,7 +17,9 @@
     "test:timing": "node tests/e2e/timing-test.mjs",
     "mock": "node tools/mock-resolume-server.js",
     "dist:win": "node scripts/build.mjs && electron-builder --win --x64",
-    "dist:dir": "node scripts/build.mjs && electron-builder --dir"
+    "dist:dir": "node scripts/build.mjs && electron-builder --dir",
+    "test:ui": "node tests/e2e/ui-test.mjs",
+    "test:e2e": "node tests/e2e/timing-test.mjs && node tests/e2e/ui-test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -31,8 +33,71 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "playwright-core": "1.63.0",
     "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"
+  },
+  "build": {
+    "appId": "art.nikitavisual.timelinecue",
+    "productName": "TimelineCue",
+    "copyright": "Copyright © 2026 Nikita Visual Arts – nikitavisual.art",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "!**/*.map",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "dist-electron/main.cjs"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "legalTrademarks": "Nikita Visual Arts – nikitavisual.art"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "TimelineCue",
+      "artifactName": "TimelineCue-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "TimelineCue-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.music",
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "AudioVideo",
+      "icon": "build/icon.png",
+      "maintainer": "Nikita Visual Arts – nikitavisual.art"
+    }
   }
 }

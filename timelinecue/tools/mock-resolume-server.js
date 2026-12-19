@@ -24,6 +24,7 @@ function createMockServer(opts = {}) {
   const server = http.createServer((req, res) => {
     // Receive timestamp as early as possible: when the request headers arrive.
     const recvNs = process.hrtime.bigint();
+    const recvEpochMs = performance.timeOrigin + performance.now();
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -33,6 +34,7 @@ function createMockServer(opts = {}) {
       const entry = {
         recvMs: Number(recvNs - t0) / 1e6,
         recvNs: recvNs.toString(),
+        recvEpochMs,
         wallTime: new Date().toISOString(),
         method: req.method,
         path: url.pathname,

@@ -31,8 +31,8 @@ function rig(cues: Cue[], D = 10, opts: Partial<Parameters<PlaybackController['s
     send: (req) => sent.push({ atMs: now, req }),
     panic: () => { panics++; },
     now: () => now,
-    // Fire timers 2 ms late so the controller's final precise wait ends at once.
-    setTimer: (fn, ms) => { const id = nextId++; timers.push({ at: now + ms + 2, fn, id }); return id; },
+    // Fire timers 4 ms late (the controller's early margin) so its final precise wait ends at once.
+    setTimer: (fn, ms) => { const id = nextId++; timers.push({ at: now + ms + 4, fn, id }); return id; },
     clearTimer: (h) => { const i = timers.findIndex((t) => t.id === h); if (i >= 0) timers.splice(i, 1); },
     setInterval: (fn, ms) => { const id = nextId++; timers.push({ at: now + ms, fn, id, interval: ms }); return id; },
     clearInterval: (h) => { const i = timers.findIndex((t) => t.id === h); if (i >= 0) timers.splice(i, 1); },

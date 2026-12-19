@@ -14,6 +14,12 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
 
+Also in this repository:
+
+| Project | Folder | Version |
+|---|---|---|
+| TimelineCue: audio timeline and REST cue controller for Resolume (Windows desktop app) | [`timelinecue/`](timelinecue/README.md) | 0.1.0 |
+
 ## Mic Mixer
 
 A multi-mic console block for Q-SYS: any number of mics (1 to 16), optional

@@ -53,7 +53,7 @@ export interface FiredInfo {
 export const LOOKAHEAD_SEC = 0.1;
 export const TICK_MS = 10;
 /** Timers are set this much early, then the last stretch is waited out precisely. */
-const SPIN_MS = 2;
+const SPIN_MS = 4;
 
 export class PlaybackController {
   readonly engine = new CueEngine();
