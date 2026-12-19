@@ -1,0 +1,38 @@
+{
+  "name": "timelinecue",
+  "productName": "TimelineCue",
+  "version": "0.1.0",
+  "description": "Audio timeline and REST cue controller for Resolume Arena/Avenue. Nikita Visual Arts – nikitavisual.art",
+  "author": "Nikita Visual Arts – nikitavisual.art",
+  "homepage": "https://nikitavisual.art",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:timing": "node tests/e2e/timing-test.mjs",
+    "mock": "node tools/mock-resolume-server.js",
+    "dist:win": "node scripts/build.mjs && electron-builder --win --x64",
+    "dist:dir": "node scripts/build.mjs && electron-builder --dir"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}
