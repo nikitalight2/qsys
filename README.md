@@ -18,7 +18,7 @@ restart Q-SYS Designer.
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
 | Color Picker RGBW | `plugins/NikitaColorPickerRGBW.qplug` | 1.2.0 |
-| Bettear CASTER | `plugins/BettearCaster.qplug` | 1.0.2 |
+| Bettear CASTER | `plugins/BettearCaster.qplug` | 1.0.3 |
 | Audio File Uploader | `plugins/NikitaAudioUploader.qplug` | 1.1.0 |
 | Apple TV IP Control | `plugins/NikitaAppleTV.qplug` | 1.0.0 |
 | Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.1.1 |
