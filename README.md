@@ -13,6 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
+| Voice Bridge | `plugins/NikitaVoiceBridge.qplug` | 1.0.0 |
 
 ## Mic Mixer
 
@@ -264,3 +265,22 @@ been run on the projector. To confirm on site:
 
 If something does not behave as expected, turn on the *Debug* property and
 send the debug output together with the Q-SYS Designer version.
+
+## Voice Bridge
+
+A control-only block for Hebrew voice control through Home Assistant over
+QRC. Per room: a scene selector (2 to 8 scenes) with a trigger output pin per
+scene, a volume (0-100 %) with a dB output pin for a Gain block, mute, and a
+VOICE switch that lets Home Assistant refuse voice commands in that room.
+Home Assistant writes the controls; the design wires the pins to snapshots,
+gains and devices.
+
+The whole pilot (plugin setup, Home Assistant files with the Hebrew
+sentences, shopping list and test plan) is in [`voice-pilot/`](voice-pilot/README.md).
+
+### Not verified on hardware
+
+Checked with a Lua syntax check and an offline mock of the plugin host. Not
+loaded in Q-SYS Designer or run on a Core. In particular: the scene drop-down
+gets its choices at runtime, and a scene name written over QRC as a text
+`Value` is expected to reach the control's EventHandler.

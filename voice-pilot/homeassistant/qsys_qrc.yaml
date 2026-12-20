@@ -1,0 +1,47 @@
+# Nikita Visual Arts – nikitavisual.art
+# Voice Bridge pilot – Q-SYS entities in Home Assistant (QRC integration).
+#
+# In configuration.yaml add:   qsys_qrc: !include qsys_qrc.yaml
+# "office_core" must be the Core name you typed when adding the
+# Q-Sys QRC integration. "VoiceBridge" is the Code Name of the Voice
+# Bridge block in Q-SYS Designer (Script Access: External or All).
+# For a third room, copy one room block and change the numbers.
+cores:
+  office_core:
+    platforms:
+      text:
+        - name: "QSYS Room 1 Scene"
+          component: VoiceBridge
+          control: "Room 1 Scene"
+        - name: "QSYS Room 2 Scene"
+          component: VoiceBridge
+          control: "Room 2 Scene"
+        - name: "QSYS Last Command"
+          component: VoiceBridge
+          control: "Last Command"
+      number:
+        - name: "QSYS Room 1 Volume"
+          component: VoiceBridge
+          control: "Room 1 Volume"
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+        - name: "QSYS Room 2 Volume"
+          component: VoiceBridge
+          control: "Room 2 Volume"
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+      switch:
+        - name: "QSYS Room 1 Mute"
+          component: VoiceBridge
+          control: "Room 1 Mute"
+        - name: "QSYS Room 2 Mute"
+          component: VoiceBridge
+          control: "Room 2 Mute"
+        - name: "QSYS Room 1 Voice Enabled"
+          component: VoiceBridge
+          control: "Room 1 Voice Enabled"
+        - name: "QSYS Room 2 Voice Enabled"
+          component: VoiceBridge
+          control: "Room 2 Voice Enabled"

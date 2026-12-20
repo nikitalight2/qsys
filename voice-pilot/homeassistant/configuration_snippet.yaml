@@ -1,0 +1,8 @@
+# Nikita Visual Arts – nikitavisual.art
+# Voice Bridge pilot – add these lines to <config>/configuration.yaml
+# (keep what is already there; merge "homeassistant:" if it exists).
+
+homeassistant:
+  packages: !include_dir_named packages
+
+qsys_qrc: !include qsys_qrc.yaml

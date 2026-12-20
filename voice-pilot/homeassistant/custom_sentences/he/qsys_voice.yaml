@@ -1,0 +1,94 @@
+# Nikita Visual Arts – nikitavisual.art
+# Voice Bridge pilot – Hebrew voice commands for Q-SYS.
+#
+# Copy to:  <config>/custom_sentences/he/qsys_voice.yaml
+# Room names: edit the "qsys_room" list (out = room number in the
+# Voice Bridge plugin). Scene names: edit "qsys_scene" (out = the
+# scene name exactly as in the plugin's "Scene Names" property).
+language: "he"
+
+intents:
+  QsysSetScene:
+    data:
+      # "הפעל מצב ישיבה בחדר הישיבות", "תעבור למצב מצגת", "מצב זום"
+      - sentences:
+          - "<verb_set> [את] [ה]מצב [ה]{qsys_scene} [<in_room>]"
+          - "<verb_set> ל{qsys_scene} [<in_room>]"
+          - "<verb_set> למצב [ה]{qsys_scene} [<in_room>]"
+          - "[ה]מצב [ה]{qsys_scene} [<in_room>]"
+      # "כבה את חדר הישיבות", "תכבי את המערכת" -> the room's first (off) scene
+      - sentences:
+          - "<verb_off> [את] {qsys_room}"
+          - "<verb_off> [את] [ה](מערכת|חדר|מסך|מקרן) [<in_room>]"
+        slots:
+          qsys_scene: "Off"
+
+  QsysAllOff:
+    data:
+      - sentences:
+          - "<verb_off> [את] (כל המשרד|[ה]משרד|[ה]כל|[ה]כול|כל החדרים|הכל במשרד)"
+
+  QsysVolumeUp:
+    data:
+      - sentences:
+          - "<verb_up> [את] [ה]<volume> [<in_room>]"
+          - "[קצת] יותר חזק [<in_room>]"
+
+  QsysVolumeDown:
+    data:
+      - sentences:
+          - "<verb_down> [את] [ה]<volume> [<in_room>]"
+          - "[קצת] יותר (חלש|שקט|בשקט) [<in_room>]"
+
+  QsysVolumeSet:
+    data:
+      - sentences:
+          - "<verb_put> [את] [ה]<volume> (על|ל) {qsys_volume}[%] [אחוז] [<in_room>]"
+          - "[ה]<volume> {qsys_volume}[%] [אחוז] [<in_room>]"
+
+  QsysMute:
+    data:
+      - sentences:
+          - "<verb_mute> [את] [ה](חדר|קול|שמע|רמקולים|סאונד) [<in_room>]"
+          - "<verb_mute> [<in_room>]"
+          - "השתקה [<in_room>]"
+
+  QsysUnmute:
+    data:
+      - sentences:
+          - "<verb_cancel> [את] [ה]השתקה [<in_room>]"
+          - "<verb_return> [את] [ה](קול|שמע|סאונד) [<in_room>]"
+
+lists:
+  qsys_room:
+    values:
+      - in: "(חדר ישיבות|חדר הישיבות|ישיבות)"
+        out: "1"
+      - in: "(אופן ספייס|האופן ספייס|משרד הפתוח|המשרד הפתוח|חלל הפתוח|החלל הפתוח)"
+        out: "2"
+  qsys_scene:
+    values:
+      - in: "(כבוי|כיבוי)"
+        out: "Off"
+      - in: "(ישיבה|פגישה|ישיבות)"
+        out: "Meeting"
+      - in: "(מצגת|הרצאה|הצגה)"
+        out: "Presentation"
+      - in: "(שיחת וידאו|וידאו|זום|שיחה|טימס)"
+        out: "Video Call"
+  qsys_volume:
+    range:
+      from: 0
+      to: 100
+
+expansion_rules:
+  in_room: "(ב|של |ל){qsys_room}"
+  volume: "(ווליום|וליום|עוצמה|עוצמת הקול|קול|שמע|סאונד)"
+  verb_set: "(הפעל|הפעילי|תפעיל|תפעילי|עבור|עברי|תעבור|תעברי|שים|שימי|תשים|תשימי)"
+  verb_off: "(כבה|כבי|תכבה|תכבי|לכבות)"
+  verb_up: "(הגבר|הגבירי|תגביר|תגבירי|העלה|העלי|תעלה|תעלי)"
+  verb_down: "(הנמך|הנמיכי|תנמיך|תנמיכי|הורד|הורידי|תוריד|תורידי)"
+  verb_put: "(קבע|קבעי|תקבע|תקבעי|שים|שימי|תשים|תשימי)"
+  verb_mute: "(השתק|השתיקי|תשתיק|תשתיקי)"
+  verb_cancel: "(בטל|בטלי|תבטל|תבטלי)"
+  verb_return: "(החזר|החזירי|תחזיר|תחזירי)"

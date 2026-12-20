@@ -1,0 +1,35 @@
+{#- Nikita Visual Arts – nikitavisual.art
+    Voice Bridge pilot – shared names and helpers for the voice scripts.
+    Copy to: <config>/custom_templates/qsys_voice.jinja
+    Keep room numbers and scene keys in step with the Voice Bridge
+    plugin and with custom_sentences/he/qsys_voice.yaml. -#}
+
+{#- Room number -> Hebrew name used in spoken replies. -#}
+{%- macro room_name(n) -%}
+{{ {'1': 'חדר הישיבות', '2': 'המשרד הפתוח'}.get(n | string, 'חדר ' ~ n) }}
+{%- endmacro -%}
+
+{#- Room number -> "in the room" form (Hebrew joins ב to the word). -#}
+{%- macro room_in(n) -%}
+{{ {'1': 'בחדר הישיבות', '2': 'במשרד הפתוח'}.get(n | string, 'בחדר ' ~ n) }}
+{%- endmacro -%}
+
+{#- Scene key (as in the plugin) -> Hebrew name used in spoken replies. -#}
+{%- macro scene_name(key) -%}
+{{ {'Off': 'כבוי', 'Meeting': 'ישיבה', 'Presentation': 'מצגת', 'Video Call': 'שיחת וידאו'}.get(key, key) }}
+{%- endmacro -%}
+
+{#- Every room number, for "turn off the whole office". -#}
+{%- macro all_rooms() -%}
+1,2
+{%- endmacro -%}
+
+{#- The room a command is for: the spoken room, else the default room. -#}
+{%- macro pick_room(spoken) -%}
+{{ spoken if spoken else (states('input_number.qsys_voice_default_room') | int(1)) }}
+{%- endmacro -%}
+
+{#- 'on' when voice control is allowed in room n (unknown counts as allowed). -#}
+{%- macro voice_allowed(n) -%}
+{{ 'off' if is_state('switch.qsys_room_' ~ n ~ '_voice_enabled', 'off') else 'on' }}
+{%- endmacro -%}

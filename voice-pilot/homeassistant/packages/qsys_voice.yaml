@@ -1,0 +1,175 @@
+# Nikita Visual Arts – nikitavisual.art
+# Voice Bridge pilot – what each Hebrew voice command does.
+#
+# Copy to: <config>/packages/qsys_voice.yaml
+# Needs: custom_sentences/he/qsys_voice.yaml, custom_templates/qsys_voice.jinja,
+# and the Q-SYS entities from qsys_qrc.yaml (text.qsys_room_N_scene,
+# number.qsys_room_N_volume, switch.qsys_room_N_mute,
+# switch.qsys_room_N_voice_enabled, text.qsys_last_command).
+
+# Room used when a command names no room ("מצב ישיבה").
+input_number:
+  qsys_voice_default_room:
+    name: "Voice default room"
+    min: 1
+    max: 12
+    step: 1
+    initial: 1
+    mode: box
+
+intent_script:
+  # ---------- Scene ----------
+  QsysSetScene:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: text.set_value
+        target:
+          entity_id: "text.qsys_room_{{ room }}_scene"
+        data:
+          value: "{{ qsys_scene }}"
+      - action: text.set_value
+        target:
+          entity_id: text.qsys_last_command
+        data:
+          value: "Voice: Room {{ room }} -> {{ qsys_scene }}"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, scene_name, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}
+        השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- elif qsys_scene == 'Off' -%}
+        {{ room_name(room) | trim }} כובה
+        {%- else -%}
+        מצב {{ scene_name(qsys_scene) | trim }} הופעל {{ room_in(room) | trim }}
+        {%- endif -%}
+
+  # ---------- Whole office off ----------
+  QsysAllOff:
+    action:
+      - repeat:
+          for_each: >-
+            {% from 'qsys_voice.jinja' import all_rooms %}{{ (all_rooms() | trim).split(',') }}
+          sequence:
+            - if:
+                - condition: template
+                  value_template: >-
+                    {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(repeat.item) | trim == 'on' }}
+              then:
+                - action: text.set_value
+                  target:
+                    entity_id: "text.qsys_room_{{ repeat.item }}_scene"
+                  data:
+                    value: "Off"
+      - action: text.set_value
+        target:
+          entity_id: text.qsys_last_command
+        data:
+          value: "Voice: all rooms -> Off"
+    speech:
+      text: "כל המשרד כובה"
+
+  # ---------- Volume ----------
+  QsysVolumeUp:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+          vol: "number.qsys_room_{{ room }}_volume"
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: number.set_value
+        target:
+          entity_id: "{{ vol }}"
+        data:
+          value: "{{ [100, (states(vol) | float(50)) + 10] | min }}"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- else -%}הווליום הוגבר{%- endif -%}
+
+  QsysVolumeDown:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+          vol: "number.qsys_room_{{ room }}_volume"
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: number.set_value
+        target:
+          entity_id: "{{ vol }}"
+        data:
+          value: "{{ [0, (states(vol) | float(50)) - 10] | max }}"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- else -%}הווליום הונמך{%- endif -%}
+
+  QsysVolumeSet:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: number.set_value
+        target:
+          entity_id: "number.qsys_room_{{ room }}_volume"
+        data:
+          value: "{{ [0, [100, qsys_volume | float(0)] | min] | max }}"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- else -%}הווליום על {{ qsys_volume | int(0) }} אחוז{%- endif -%}
+
+  # ---------- Mute ----------
+  QsysMute:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: switch.turn_on
+        target:
+          entity_id: "switch.qsys_room_{{ room }}_mute"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- else -%}{{ room_name(room) | trim }} הושתק{%- endif -%}
+
+  QsysUnmute:
+    action:
+      - variables:
+          room: >-
+            {% from 'qsys_voice.jinja' import pick_room %}{{ pick_room(qsys_room | default('')) | trim }}
+      - condition: template
+        value_template: >-
+          {% from 'qsys_voice.jinja' import voice_allowed %}{{ voice_allowed(room) | trim == 'on' }}
+      - action: switch.turn_off
+        target:
+          entity_id: "switch.qsys_room_{{ room }}_mute"
+    speech:
+      text: >-
+        {% from 'qsys_voice.jinja' import pick_room, room_name, room_in, voice_allowed %}
+        {%- set room = pick_room(qsys_room | default('')) | trim -%}
+        {%- if voice_allowed(room) | trim == 'off' -%}השליטה הקולית כבויה {{ room_in(room) | trim }}
+        {%- else -%}הקול חזר{%- endif -%}
