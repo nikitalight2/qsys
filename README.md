@@ -8,11 +8,21 @@
 
 Q-SYS Designer plugins by Nikita Visual Arts.
 
+All plugins are collected in the `plugins/` folder. To install one, copy the
+`.qplug` file to `%USERPROFILE%\Documents\QSC\Q-Sys Designer\Plugins` and
+restart Q-SYS Designer.
+
 | Plugin | File | Version |
 |---|---|---|
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
+| Color Picker RGBW | `plugins/NikitaColorPickerRGBW.qplug` | 1.2.0 |
+| Bettear CASTER | `plugins/BettearCaster.qplug` | 1.0.2 |
+| Audio File Uploader | `plugins/NikitaAudioUploader.qplug` | 1.1.0 |
+| Apple TV IP Control | `plugins/NikitaAppleTV.qplug` | 1.0.0 |
+| Shelly Gen2+ | `plugins/NikitaShelly.qplug` | 1.1.1 |
+| Touch Pad | `plugins/NikitaTouchPad.qplug` | 1.0.1 |
 
 ## Mic Mixer
 
