@@ -13,6 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
+| Hisense Commercial Display | `plugins/NikitaHisenseDisplay.qplug` | 1.0.0 |
 
 ## Mic Mixer
 
@@ -264,3 +265,69 @@ been run on the projector. To confirm on site:
 
 If something does not behave as expected, turn on the *Debug* property and
 send the debug output together with the Q-SYS Designer version.
+
+## Hisense Commercial Display
+
+Network control of a Hisense commercial display (commands from the GM50GE
+series documents): power, sources, volume, picture, sound, remote keys,
+power saving, locks and live status.
+
+### Install
+
+1. Copy `plugins/NikitaHisenseDisplay.qplug` to your Q-SYS plugin folder.
+2. Restart Q-SYS Designer and drag **Nikita Visual Arts → Hisense Commercial
+   Display** into the schematic.
+3. On the **Setup** page enter the IP address and the display's **wired** MAC
+   address. Check the port (default 8000, some units use 8088) and the
+   display ID (default 1).
+4. Leave **BROADCAST ADDRESS** empty to use `x.x.x.255` of the IP address, or
+   enter the subnet broadcast address if the subnet is not a /24.
+5. Close other control apps: the display may accept only one network client.
+
+### Power
+
+When the display is off its network control is off too, so it is turned on
+with Wake-on-LAN. The Core must be on the same subnet as the display, or the
+router must forward the broadcast.
+
+| State | Status | Meaning |
+|---|---|---|
+| On | OK | The display answers and reports power on. |
+| Warming up | Initializing | Wake packets sent (3, again after 30 s). Takes about 50 s. |
+| Turning off | Initializing | Power off acknowledged. |
+| Off | OK | Connection dropped after a power off sent by the plugin. |
+| Offline | Missing | Connection lost without a power off: remote, sleep, mains or cable. |
+| Did not wake | Fault | No answer 90 s after power on. |
+
+While the display warms up, the latest source, volume and mute are kept and
+sent once it is on. After a design restart a display that is already off is
+shown as *Offline*, because the plugin cannot know why it does not answer.
+
+### Good to know
+
+- Source buttons light from the display's status. Status codes are known for
+  HDMI 1, 2, 3 and Type-C only. Other sources show as *Unknown (xx xx)* and
+  are written to the debug log with the last source selected; add the code to
+  the `SOURCES` table at the top of the plugin.
+- Turning off wired wake-up and turning on the wired network lock must be
+  confirmed on the panel, and have no input pin.
+- Factory reset needs *Show Advanced Page*, *Allow Factory Reset* and a
+  3-second press. It has no pin.
+- Settings without a query (contrast, sharpness, locks and others) show the
+  last value the display accepted, not a value read from it.
+- VOL + and VOL - change the volume by 2.
+
+### Not verified on hardware
+
+Checked with Lua 5.3, a mock of the plugin host and a simulated display
+(`lua5.3 tests/hisense_display_test.lua`). Not loaded in Q-SYS Designer, not
+run on a Core and not connected to a display. To confirm on site:
+
+- power on from the Core, also after a full night off and after AC loss;
+- the status code of every source;
+- the backlight range (0-100 is assumed) and the schedules, whose
+  description is contradictory in the display documents;
+- every command this model may not support.
+
+---
+Nikita Visual Arts – nikitavisual.art

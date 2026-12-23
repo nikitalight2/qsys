@@ -1,0 +1,1295 @@
+-- Nikita Visual Arts - nikitavisual.art
+-- ============================================================
+--  Hisense Commercial Display control for Q-SYS
+--
+--  Power (Wake-on-LAN + network off), sources, volume, mute,
+--  picture, sound, remote keys, power saving, locks and live
+--  status over TCP. Commands follow the Hisense IP Control guide
+--  for the GM50GE series.
+-- ============================================================
+
+PluginInfo = {
+  Name = "Nikita Visual Arts~Hisense Commercial Display",
+  Version = "1.0.0",
+  BuildVersion = "1.0.0.0",
+  Id = "6d0c7f1a-95be-4e27-8a43-c1f2907be5d8",
+  Author = "Nikita Visual Arts - nikitavisual.art",
+  Description = "Network control of a Hisense commercial display: power with Wake-on-LAN, sources, volume, picture, sound, remote keys, power saving, locks and status. Nikita Visual Arts - nikitavisual.art",
+  ShowDebug = true,
+}
+
+-- ---------- Brand style ----------
+Nikita = {
+  Magenta   = { 197,  19, 232 },
+  Purple    = { 122,  27, 232 },
+  Violet    = {  83,  18, 219 },
+  Orange    = { 255, 138,  30 },
+  Pink      = { 240,  50, 140 },
+  BG        = {  23,  21,  28 },
+  Panel     = {  32,  29,  38 },
+  Stroke    = {  53,  49,  62 },
+  Text      = { 244, 242, 247 },
+  Muted     = { 167, 159, 179 },
+  OK        = {  46, 204, 143 },
+  Warn      = { 255, 196,  40 },
+  Fault     = { 235,  64,  64 },
+}
+BrandLine = "Nikita Visual Arts - nikitavisual.art"
+
+-- ============================================================
+-- Protocol tables (design time AND runtime)
+-- ============================================================
+
+-- select = byte used to choose the source.
+-- status = code seen in the overall status reply (nil = not documented).
+-- When the debug log shows "Unknown source code", add it here.
+SOURCES = {
+  { name = "HDMI1",     label = "HDMI 1",      select = 0x0E, status = "0505" },
+  { name = "HDMI2",     label = "HDMI 2",      select = 0x0F, status = "0504" },
+  { name = "HDMI3",     label = "HDMI 3",      select = 0x12, status = "050B", prop = "Show HDMI 3", default = true },
+  { name = "TypeC",     label = "USB Type-C",  select = 0x1C, status = "0509", prop = "Show Type-C", default = true },
+  { name = "DP",        label = "DisplayPort", select = 0x16, prop = "Show DP" },
+  { name = "VGA",       label = "VGA",         select = 0x17, prop = "Show VGA" },
+  { name = "DVI",       label = "DVI",         select = 0x09, prop = "Show DVI" },
+  { name = "PC",        label = "PC / OPS",    select = 0x0C, prop = "Show PC" },
+  { name = "HDBaseT",   label = "HDBaseT",     select = 0x2A, prop = "Show HDBaseT" },
+  { name = "SideHDMI1", label = "Side HDMI 1", select = 0x24, prop = "Show Side HDMI 1" },
+  { name = "SideHDMI2", label = "Side HDMI 2", select = 0x25, prop = "Show Side HDMI 2" },
+  { name = "FrontHDMI", label = "Front HDMI",  select = 0x1A, prop = "Show Front HDMI" },
+}
+-- 00 00 was captured on the display; the meaning is an assumption.
+HOME_SOURCE = { code = "0000", label = "Home / Android (00 00)" }
+
+local function sourceChoices(withAndroid)
+  local t = {}
+  for _, s in ipairs(SOURCES) do t[#t + 1] = { s.select, s.label } end
+  if withAndroid then t[#t + 1] = { 0x23, "Android" } end
+  return t
+end
+
+-- Settings that are one command with one value.
+--   kind    bool | enum | range
+--   set     command bytes       query  command bytes (nil = cannot be read back)
+--   invert  bool whose "on" is sent as 00
+--   prefix  data bytes placed before the value
+--   extra   values the display can report but that cannot be selected
+--   confirm text; turning it to confirmOn must be confirmed on the panel
+SETTINGS = {
+  -- Picture & Sound
+  { name = "PictureMode", label = "Picture mode", kind = "enum", group = "picture", set = "\xC1\x0F\x06\x00", query = "\xC1\x6D\x00\x00",
+    choices = { {0,"Standard"}, {1,"Bright"}, {2,"Soft"}, {3,"Movie"}, {4,"Text"}, {5,"Gaming"}, {0x12,"Natural"} }, extra = { {6,"Smart"}, {7,"User"} } },
+  { name = "Brightness", label = "Brightness", kind = "range", min = 0, max = 100, group = "picture", set = "\xC1\x36\x00\x00", query = "\xC1\x36\x00\x01" },
+  { name = "Contrast", label = "Contrast *", kind = "range", min = 0, max = 100, group = "picture", set = "\xC1\x37\x00\x00" },
+  { name = "Sharpness", label = "Sharpness *", kind = "range", min = 0, max = 20, group = "picture", set = "\xC1\x38\x00\x00" },
+  { name = "Backlight", label = "Backlight", kind = "range", min = 0, max = 100, group = "picture", set = "\xC1\x32\x00\x00", prefix = "\x06" },
+  { name = "ColourTemperature", label = "Colour temperature *", kind = "enum", group = "picture", set = "\xC1\x39\x00\x00", query = "\xC1\x3C\x00\x04",
+    choices = { {0,"Standard"}, {1,"Cold"}, {2,"Cool"}, {3,"Warm"}, {4,"Hot"} } },
+  { name = "NoiseReduction", label = "Noise reduction *", kind = "enum", group = "picture", set = "\xC1\x3A\x00\x00",
+    choices = { {0,"Off"}, {1,"Low"}, {2,"Medium"}, {3,"High"}, {4,"Auto"} } },
+  { name = "ImageScaling", label = "Image scaling *", kind = "enum", group = "picture", set = "\xC1\x3B\x00\x00",
+    choices = { {0,"Full"}, {1,"16:9"}, {2,"4:3"} } },
+  { name = "EyeProtection", label = "Eye protection", kind = "bool", group = "picture", set = "\xC1\xFF\x00\x1E", query = "\xC1\xFF\x00\x1D" },
+  { name = "SoundMode", label = "Sound mode", kind = "enum", group = "sound", set = "\xC1\xFF\x00\x03", query = "\xC1\xFF\x00\x02",
+    choices = { {0,"Standard"}, {1,"Music"}, {2,"News"}, {8,"Movie"}, {0x10,"Sports"}, {0x20,"Custom"}, {0x30,"Voice"}, {0x40,"Meeting"} } },
+  { name = "MaxVolume", label = "Maximum volume", kind = "range", min = 0, max = 100, default = 100, group = "sound", set = "\xB1\xD1\x00\x00", query = "\xB1\xD1\x00\x01" },
+  { name = "MinVolume", label = "Minimum volume", kind = "range", min = 0, max = 100, group = "sound", set = "\xB1\xD2\x00\x00", query = "\xB1\xD2\x00\x01" },
+
+  -- Power Settings
+  { name = "WiredWakeUp", label = "Wired wake-up (WoL)", kind = "bool", group = "wake", set = "\xB1\xA0\x00\x00", query = "\xB1\xA0\x00\x01",
+    confirm = "Turning off wired wake-up removes the only way to turn the display on over the network.", confirmOn = false },
+  { name = "WakeOnSignal", label = "Wake-up on signal", kind = "bool", group = "wake", set = "\xB1\xE0\x00\x00", query = "\xB1\xE0\x00\x01" },
+  { name = "NoSignalStandby", label = "Standby when no signal", kind = "enum", group = "wake", set = "\xB1\x80\x00\x00", query = "\xB1\x80\x00\x01",
+    choices = { {0,"Never"}, {1,"30 s"}, {2,"1 min"}, {3,"5 min"}, {4,"10 min"}, {5,"15 min"}, {6,"30 min"}, {7,"60 min"} } },
+  { name = "IdleStandby", label = "Standby when idle", kind = "enum", group = "wake", set = "\xB1\x90\x00\x00", query = "\xB1\x90\x00\x01",
+    choices = { {0,"Never"}, {1,"10 min"}, {2,"15 min"}, {3,"30 min"}, {4,"60 min"}, {5,"90 min"}, {6,"120 min"} } },
+  { name = "SleepMode", label = "Sleep mode", kind = "bool", group = "wake", set = "\xB1\xB0\x00\x00", query = "\xB1\xB0\x00\x01" },
+  { name = "PowerOnSource", label = "Source at power-on", kind = "enum", group = "start", set = "\xB1\x70\x00\x00", query = "\xB1\x70\x00\x01",
+    choices = { {0,"Last"}, {1,"Home"}, {2,"HDMI 1"}, {3,"HDMI 2"}, {4,"DP"}, {5,"HDBaseT"}, {6,"Type-C"}, {7,"HDMI 3"}, {8,"Media autoplay"} } },
+  { name = "ACRecovery", label = "When AC returns", kind = "enum", group = "start", set = "\xC1\xFF\x00\x09", query = "\xC1\xFF\x00\x08",
+    choices = { {0,"On"}, {1,"Last state"}, {2,"Standby"} } },
+  -- 01 is not a documented value: 0 = off, 2-255 = seconds.
+  { name = "PowerOnDelay", label = "Power-on delay (s)", kind = "range", min = 0, max = 255, skip = { [1] = 2 }, group = "start", set = "\xC1\x3C\x00\x00" },
+
+  -- Advanced
+  { name = "KeyLock", label = "Local key lock", kind = "bool", group = "locks", set = "\xC1\x0B\x00\x00" },
+  { name = "UsbLock", label = "USB lock", kind = "bool", invert = true, group = "locks", set = "\xC1\xFF\x00\x0E", query = "\xC1\x6E\x00\x00" },
+  { name = "MenuLock", label = "Menu lock", kind = "bool", group = "locks", set = "\xB1\x23\x00\x00" },
+  { name = "AndroidLock", label = "Android lock", kind = "bool", group = "locks", set = "\xB1\x26\x00\x00" },
+  { name = "WifiLock", label = "Wi-Fi lock", kind = "bool", group = "locks", set = "\xB1\x2D\x00\x00" },
+  { name = "NetworkLock", label = "Wired network lock", kind = "bool", group = "locks", set = "\xB1\x2E\x00\x00",
+    confirm = "The wired network lock may stop remote control. Have the display's remote in hand.", confirmOn = true },
+  { name = "IRBuiltIn", label = "Built-in IR receiver", kind = "bool", group = "locks", set = "\xC1\x0F\x08\x01" },
+  { name = "IRExternal", label = "External IR receiver", kind = "bool", group = "locks", set = "\xC1\x0F\x08\x02" },
+
+  { name = "BacklightAuto", label = "Backlight auto adjust", kind = "bool", group = "pictureAdv", set = "\xC1\x34\x00\x00" },
+  { name = "DynamicContrast", label = "Dynamic contrast", kind = "bool", group = "pictureAdv", set = "\xB1\x50\x00\x00" },
+  { name = "ColourGamut", label = "Colour gamut", kind = "enum", group = "pictureAdv", set = "\xB1\x40\x00\x00",
+    choices = { {0,"Auto"}, {1,"Standard"}, {2,"Extended"} } },
+  { name = "DynamicBrightness", label = "Dynamic brightness range", kind = "enum", group = "pictureAdv", set = "\xB1\x60\x00\x00",
+    choices = { {0,"Auto"}, {1,"Restricted"}, {2,"All"} } },
+  { name = "ScreenRotation", label = "Screen rotation (reboot)", kind = "enum", group = "pictureAdv", set = "\xC1\x35\x00\x00", query = "\xC1\x35\x00\x01",
+    choices = { {0,"0 deg"}, {1,"90 deg"} } },
+  { name = "MenuRotation", label = "Menu rotation", kind = "enum", group = "pictureAdv", set = "\xB1\xD3\x00\x00",
+    choices = { {0,"0 deg"}, {1,"90 deg"} } },
+
+  { name = "AutoSource", label = "Automatic source switching", kind = "bool", group = "sourceAdv", set = "\xB1\xC0\x00\x00" },
+  { name = "MainChannel", label = "Main channel", kind = "enum", group = "sourceAdv", set = "\xB1\xD0\x01\x00", choices = sourceChoices(false) },
+  { name = "BackupChannel", label = "Backup channel", kind = "enum", group = "sourceAdv", set = "\xB1\xD0\x02\x00", choices = sourceChoices(true) },
+
+  { name = "BurnMode", label = "Mode", kind = "enum", group = "burn", set = "\xB1\x30\x00\x00",
+    choices = { {0,"Pixel"}, {1,"Scroll bar"}, {2,"Gradient"} } },
+
+  { name = "StandbyLED", label = "Standby LED", kind = "bool", group = "system", set = "\xB1\x2B\x00\x00" },
+  { name = "PowerIndicator", label = "Power-on indicator", kind = "bool", group = "system", set = "\xB1\x2C\x00\x00" },
+  { name = "TimeSync", label = "Network time sync", kind = "bool", group = "system", set = "\xB1\x11\x00\x00" },
+}
+ADVANCED_GROUPS = { locks = true, pictureAdv = true, sourceAdv = true, burn = true, system = true }
+
+-- One-shot commands behind a trigger button.
+ACTIONS = {
+  { name = "KeyMenu",   legend = "MENU",   cmd = "\xC1\x17\x00\x00", data = "\x00\x00" },
+  { name = "KeyUp",     legend = "▲",      cmd = "\xC1\x17\x00\x00", data = "\x00\x01" },
+  { name = "KeyDown",   legend = "▼",      cmd = "\xC1\x17\x00\x00", data = "\x00\x02" },
+  { name = "KeyLeft",   legend = "◀",      cmd = "\xC1\x17\x00\x00", data = "\x00\x03" },
+  { name = "KeyRight",  legend = "▶",      cmd = "\xC1\x17\x00\x00", data = "\x00\x04" },
+  { name = "KeyOK",     legend = "OK",     cmd = "\xC1\x17\x00\x00", data = "\x00\x05" },
+  { name = "KeyReturn", legend = "RETURN", cmd = "\xC1\x17\x00\x00", data = "\x00\x06" },
+  { name = "KeySource", legend = "SOURCE", cmd = "\xC1\x17\x00\x00", data = "\x00\x07" },
+  { name = "KeyHome",     legend = "HOME",     cmd = "\xC1\xFF\x00\x1A", data = "" },
+  { name = "KeySettings", legend = "SETTINGS", cmd = "\xC1\x41\x00\x00", data = "" },
+  { name = "OpenCMS",    legend = "OPEN CMS",   cmd = "\xC1\xFF\x00\x13", data = "", advanced = true },
+  { name = "HotspotOn",  legend = "HOTSPOT ON", cmd = "\xC1\x44\x00\x00", data = "", advanced = true },
+  { name = "Screenshot", legend = "SCREENSHOT", cmd = "\xC1\x4B\x00\x00", data = "", advanced = true },
+}
+
+-- Hour / minute boxes and other plain numbers sent by an APPLY button.
+NUMBERS = {
+  { name = "OnHour", max = 23 }, { name = "OnMinute", max = 59 },
+  { name = "OffHour", max = 23 }, { name = "OffMinute", max = 59 },
+  { name = "BurnStartHour", max = 23, advanced = true }, { name = "BurnStartMinute", max = 59, advanced = true },
+  { name = "BurnEndHour", max = 23, advanced = true }, { name = "BurnEndMinute", max = 59, advanced = true },
+  { name = "WallRows", min = 1, max = 15, advanced = true }, { name = "WallColumns", min = 1, max = 15, advanced = true },
+  { name = "WallPosition", min = 1, max = 225, advanced = true },
+}
+
+DEBUG_CHOICES = { "None", "Tx/Rx", "Function Calls", "All" }
+
+function GetColor(props) return Nikita.BG end
+
+function GetPrettyName(props)
+  return "Hisense Commercial Display"
+end
+
+-- ---------- Properties ----------
+function GetProperties()
+  local p = { { Name = "Poll Interval", Type = "integer", Min = 2, Max = 60, Value = 5 } }
+  for _, s in ipairs(SOURCES) do
+    if s.prop then p[#p + 1] = { Name = s.prop, Type = "boolean", Value = s.default or false } end
+  end
+  p[#p + 1] = { Name = "Show Advanced Page", Type = "boolean", Value = false }
+  p[#p + 1] = { Name = "Allow Factory Reset", Type = "boolean", Value = false }
+  p[#p + 1] = { Name = "Debug Print", Type = "enum", Choices = DEBUG_CHOICES, Value = "None" }
+  return p
+end
+
+function RectifyProperties(props)
+  -- The factory reset button lives on the Advanced page.
+  if props["Allow Factory Reset"] then
+    props["Allow Factory Reset"].IsHidden = not props["Show Advanced Page"].Value
+  end
+  return props
+end
+
+local function sourceShown(props, s) return s.prop == nil or props[s.prop].Value == true end
+local function advancedShown(props) return props["Show Advanced Page"].Value == true end
+local function resetShown(props) return advancedShown(props) and props["Allow Factory Reset"].Value == true end
+
+-- ---------- Pages ----------
+function GetPages(props)
+  local pages = { { name = "Control" }, { name = "Picture & Sound" }, { name = "Remote" }, { name = "Power Settings" } }
+  if advancedShown(props) then pages[#pages + 1] = { name = "Advanced" } end
+  pages[#pages + 1] = { name = "Setup" }
+  pages[#pages + 1] = { name = "About" }
+  return pages
+end
+
+-- ---------- Controls ----------
+function GetControls(props)
+  local c = {}
+  local function add(t) t.Count = 1; c[#c + 1] = t end
+  local function trigger(name, optional) add({ Name = name, ControlType = "Button", ButtonType = "Trigger", PinStyle = "Input", UserPin = optional or nil }) end
+  local function toggle(name, pin, optional, default) add({ Name = name, ControlType = "Button", ButtonType = "Toggle", PinStyle = pin or "Both", UserPin = optional or nil, DefaultValue = default }) end
+  local function led(name, optional) add({ Name = name, ControlType = "Indicator", IndicatorType = "Led", PinStyle = "Output", UserPin = optional or nil }) end
+  local function text(name, optional) add({ Name = name, ControlType = "Indicator", IndicatorType = "Text", PinStyle = "Output", UserPin = optional or nil }) end
+  local function number(name, min, max, default, pin, optional)
+    add({ Name = name, ControlType = "Knob", ControlUnit = "Integer", Min = min, Max = max, DefaultValue = default or min, PinStyle = pin or "Both", UserPin = optional or nil })
+  end
+
+  -- Everyday controls: pins always present.
+  add({ Name = "Status", ControlType = "Indicator", IndicatorType = "Status", PinStyle = "Output" })
+  trigger("PowerOn"); trigger("PowerOff"); toggle("PowerToggle")
+  text("PowerState"); text("Message", true)
+  trigger("ScreenOn"); trigger("ScreenOff"); led("ScreenState")
+  text("CurrentSource"); led("Signal")
+  for _, s in ipairs(SOURCES) do
+    if sourceShown(props, s) then toggle("Source" .. s.name) end
+  end
+  number("Volume", 0, 100, 0)
+  trigger("VolumeUp"); trigger("VolumeDown"); toggle("Mute")
+
+  -- Settings
+  local adv = advancedShown(props)
+  for _, s in ipairs(SETTINGS) do
+    if adv or not ADVANCED_GROUPS[s.group] then
+      if s.kind == "bool" then
+        -- Settings that need confirmation cannot be changed from a pin.
+        toggle(s.name, s.confirm and "Output" or "Both", true)
+      elseif s.kind == "enum" then
+        add({ Name = s.name, ControlType = "Text", PinStyle = "Both", UserPin = true })
+      else
+        number(s.name, s.min, s.max, s.default or s.min, "Both", true)
+      end
+    end
+  end
+  text("BacklightMode", true)
+  text("ConfirmText", true)
+  add({ Name = "Confirm", ControlType = "Button", ButtonType = "Trigger" })
+
+  for _, a in ipairs(ACTIONS) do
+    if adv or not a.advanced then trigger(a.name, true) end
+  end
+  for _, n in ipairs(NUMBERS) do
+    if adv or not n.advanced then number(n.name, n.min or 0, n.max, n.min or 0, "Input", true) end
+  end
+  toggle("OnScheduleEnable", "Input", true); trigger("OnScheduleApply", true)
+  toggle("OffScheduleEnable", "Input", true); trigger("OffScheduleApply", true)
+  if adv then
+    trigger("BurnApply", true); trigger("WallApply", true); trigger("SetClock", true); trigger("Reboot", true)
+    add({ Name = "SignalLockSource", ControlType = "Text", PinStyle = "Both", UserPin = true })
+    trigger("SignalLockOn", true); trigger("SignalLockOff", true)
+  end
+  -- No pin on purpose: a factory reset must be done by hand.
+  if resetShown(props) then add({ Name = "FactoryReset", ControlType = "Button", ButtonType = "Momentary" }) end
+
+  -- Setup
+  add({ Name = "IPAddress", ControlType = "Text", PinStyle = "Both", UserPin = true })
+  number("Port", 1, 65535, 8000, "Both", true)
+  number("DisplayID", 1, 255, 1, "Both", true)
+  add({ Name = "MACAddress", ControlType = "Text", PinStyle = "Both", UserPin = true })
+  add({ Name = "BroadcastAddress", ControlType = "Text", PinStyle = "Both", UserPin = true })
+  toggle("Connect", "Both", true, 1)
+  text("ReportedMAC", true)
+  add({ Name = "UseReportedMAC", ControlType = "Button", ButtonType = "Trigger" })
+  for _, n in ipairs({ "Brand", "Model", "SoftwareVersion", "SerialNumber", "DeviceID", "Temperature", "ReportedNetwork" }) do text(n, true) end
+  return c
+end
+
+-- ---------- Layout ----------
+function GetControlLayout(props)
+  local layout, graphics = {}, {}
+  local page = GetPages(props)[props["page_index"].Value].name
+  local W, M, HEADER, G = 640, 16, 56, 8
+  local COL = 298
+  local LX, RX = M, M + COL + 12
+
+  local function gfx(t) graphics[#graphics + 1] = t end
+  local function label(text, x, y, w, h, o)
+    o = o or {}
+    gfx({ Type = "Label", Text = text, FontSize = o.size or 9, FontStyle = o.bold and "Bold" or nil, HTextAlign = o.align or "Left",
+      Color = o.color or Nikita.Muted, Position = { x, y }, Size = { w, h } })
+  end
+  local bottom = HEADER
+  local bodies = {}
+  local function panel(title, x, y, w, h)
+    bodies[#bodies + 1] = { Type = "GroupBox", Fill = Nikita.Panel, StrokeColor = Nikita.Stroke, StrokeWidth = 1, CornerRadius = 4, Position = { x, y }, Size = { w, h } }
+    label(title, x + 12, y + 8, w - 24, 14, { size = 10, bold = true })
+    bottom = math.max(bottom, y + h)
+  end
+  local function button(name, legend, color, x, y, w, h, kind, size)
+    layout[name] = { PrettyName = page .. "~" .. name, Style = "Button", ButtonStyle = kind or "Trigger", Legend = legend, FontSize = size or 10, CornerRadius = 4,
+      Color = color, UnlinkOffColor = true, OffColor = Nikita.Stroke, Position = { x, y }, Size = { w, h } }
+  end
+  local function led(name, color, x, y, s)
+    layout[name] = { PrettyName = page .. "~" .. name, Style = "Led", Color = color, UnlinkOffColor = true, OffColor = Nikita.BG, Position = { x, y }, Size = { s or 16, s or 16 } }
+  end
+  local function textOut(name, x, y, w, h, size, align)
+    layout[name] = { PrettyName = page .. "~" .. name, Style = "Text", FontSize = size or 10, HTextAlign = align or "Center", IsReadOnly = true, WordWrap = true, Color = Nikita.BG, Position = { x, y }, Size = { w, h } }
+  end
+  local function edit(name, x, y, w, h)
+    layout[name] = { PrettyName = page .. "~" .. name, Style = "Text", FontSize = 11, HTextAlign = "Center", Color = Nikita.Text, Position = { x, y }, Size = { w, h or 22 } }
+  end
+  local function combo(name, x, y, w)
+    layout[name] = { PrettyName = page .. "~" .. name, Style = "ComboBox", FontSize = 10, Position = { x, y }, Size = { w, 22 } }
+  end
+  local ROW = 28
+  -- Label on the left, control on the right; returns the next free y.
+  local function group(name, x, y, w)
+    for _, s in ipairs(SETTINGS) do
+      if s.group == name then
+        label(s.label, x + 12, y + 4, w - 24 - 120, 14, { size = 10, color = Nikita.Text })
+        local cx = x + w - 12 - 112
+        if s.kind == "bool" then
+          button(s.name, "ON", Nikita.Magenta, cx, y, 112, 22, "Toggle", 9)
+        elseif s.kind == "enum" then
+          combo(s.name, cx, y, 112)
+        else
+          edit(s.name, cx, y, 112)
+        end
+        y = y + ROW
+      end
+    end
+    return y
+  end
+  local function countGroup(name)
+    local n = 0
+    for _, s in ipairs(SETTINGS) do if s.group == name then n = n + 1 end end
+    return n
+  end
+  local function confirmPanel(y)
+    panel("CONFIRMATION", M, y, W - 2 * M, 76)
+    textOut("ConfirmText", M + 12, y + 28, W - 2 * M - 24 - 108, 36, 10, "Left")
+    button("Confirm", "CONFIRM", Nikita.Fault, W - M - 12 - 100, y + 28, 100, 36)
+  end
+  local function find(name) for _, a in ipairs(ACTIONS) do if a.name == name then return a end end end
+  local function action(name, x, y, w, h) button(name, find(name).legend, Nikita.Purple, x, y, w, h) end
+  local top = HEADER + 12
+
+  if page == "Control" then
+    panel("POWER", LX, top, COL, 208)
+    local half = (COL - 24 - G) / 2
+    button("PowerOn", "ON", Nikita.OK, LX + 12, top + 30, half, 36, nil, 13)
+    button("PowerOff", "OFF", Nikita.Fault, LX + 12 + half + G, top + 30, half, 36, nil, 13)
+    button("PowerToggle", "POWER", Nikita.OK, LX + 12, top + 74, half, 26, "Toggle")
+    textOut("PowerState", LX + 12 + half + G, top + 74, half, 26, 12)
+    label("SCREEN (PANEL ONLY)", LX + 12, top + 110, 200, 12)
+    button("ScreenOn", "SCREEN ON", Nikita.Purple, LX + 12, top + 126, 114, 26)
+    button("ScreenOff", "SCREEN OFF", Nikita.Purple, LX + 134, top + 126, 114, 26)
+    led("ScreenState", Nikita.OK, LX + 262, top + 131)
+    textOut("Status", LX + 12, top + 164, COL - 24, 30, 10)
+    layout["Status"].IsReadOnly = nil; layout["Status"].Color = nil
+
+    panel("SOUND", RX, top, COL, 208)
+    layout["Volume"] = { PrettyName = "Control~Volume", Style = "Fader", Color = Nikita.Purple, ShowTextbox = true, Position = { RX + 40, top + 30 }, Size = { 44, 166 } }
+    button("VolumeUp", "VOL +", Nikita.Purple, RX + 130, top + 30, 140, 46, nil, 12)
+    button("VolumeDown", "VOL -", Nikita.Purple, RX + 130, top + 84, 140, 46, nil, 12)
+    button("Mute", "MUTE", Nikita.Fault, RX + 130, top + 150, 140, 46, "Toggle", 12)
+
+    local shown = {}
+    for _, s in ipairs(SOURCES) do if sourceShown(props, s) then shown[#shown + 1] = s end end
+    local rows = math.ceil(#shown / 4)
+    local sy = top + 208 + 12
+    panel("SOURCES", M, sy, W - 2 * M, 62 + rows * 40)
+    local bw = (W - 2 * M - 24 - 3 * G) / 4
+    for i, s in ipairs(shown) do
+      button("Source" .. s.name, s.label, Nikita.Magenta, M + 12 + ((i - 1) % 4) * (bw + G), sy + 28 + math.floor((i - 1) / 4) * 40, bw, 32, "Toggle")
+    end
+    local cy = sy + 30 + rows * 40
+    label("CURRENT", M + 12, cy + 4, 60, 12)
+    textOut("CurrentSource", M + 76, cy, 340, 22)
+    label("SIGNAL", M + 440, cy + 4, 50, 12)
+    led("Signal", Nikita.OK, M + 494, cy + 3)
+
+    panel("MESSAGE", M, bottom + 12, W - 2 * M, 70)
+    textOut("Message", M + 12, bottom - 70 + 28, W - 2 * M - 24, 32, 10)
+
+  elseif page == "Picture & Sound" then
+    local h = 34 + (countGroup("picture") + 1) * ROW + 6
+    panel("PICTURE", LX, top, COL, h)
+    local y = group("picture", LX, top + 32, COL)
+    label("Backlight mode", LX + 12, y + 4, 150, 14, { size = 10, color = Nikita.Text })
+    textOut("BacklightMode", LX + COL - 12 - 112, y, 112, 22, 9)
+    panel("SOUND", RX, top, COL, 34 + countGroup("sound") * ROW + 6)
+    group("sound", RX, top + 32, COL)
+    label("* Works only when the source is DP, VGA, HDMI, PC or DVI.", RX, top + 140, COL, 14)
+    label("Contrast, sharpness, noise reduction and scaling cannot be", RX, top + 158, COL, 14)
+    label("read back: they show the last value the display accepted.", RX, top + 172, COL, 14)
+
+  elseif page == "Remote" then
+    panel("NAVIGATION", LX, top, COL, 236)
+    local B, cx, cy = 58, LX + (COL - 58) / 2, top + 94
+    action("KeyUp", cx, cy - B - G, B, B); action("KeyDown", cx, cy + B + G, B, B)
+    action("KeyLeft", cx - B - G, cy, B, B); action("KeyRight", cx + B + G, cy, B, B)
+    action("KeyOK", cx, cy, B, B)
+    panel("KEYS", RX, top, COL, 236)
+    local bw = (COL - 24 - G) / 2
+    for i, n in ipairs({ "KeyMenu", "KeyReturn", "KeySource", "KeyHome", "KeySettings" }) do
+      action(n, RX + 12 + ((i - 1) % 2) * (bw + G), top + 32 + math.floor((i - 1) / 2) * 62, bw, 54)
+    end
+
+  elseif page == "Power Settings" then
+    local h = 34 + countGroup("wake") * ROW + 6
+    panel("WAKE-UP AND STANDBY", LX, top, COL, h)
+    group("wake", LX, top + 32, COL)
+    panel("START-UP", RX, top, COL, h)
+    group("start", RX, top + 32, COL)
+    local y = top + h + 12
+    panel("SCHEDULES (display clock)", M, y, W - 2 * M, 118)
+    label("HOUR", M + 210, y + 26, 60, 12, { align = "Center" }); label("MINUTE", M + 278, y + 26, 60, 12, { align = "Center" })
+    for i, s in ipairs({ { "On", "Power-on schedule" }, { "Off", "Power-off schedule" } }) do
+      local ry = y + 42 + (i - 1) * 34
+      label(s[2], M + 12, ry + 6, 110, 14, { size = 10, color = Nikita.Text })
+      button(s[1] .. "ScheduleEnable", "ENABLE", Nikita.Magenta, M + 126, ry, 76, 24, "Toggle", 9)
+      edit(s[1] .. "Hour", M + 210, ry, 60, 24); edit(s[1] .. "Minute", M + 278, ry, 60, 24)
+      button(s[1] .. "ScheduleApply", "APPLY", Nikita.Purple, M + 350, ry, 90, 24)
+    end
+    confirmPanel(y + 130)
+
+  elseif page == "Advanced" then
+    local h = 34 + countGroup("locks") * ROW + 6
+    panel("LOCKS AND IR", LX, top, COL, h); group("locks", LX, top + 32, COL)
+    panel("PICTURE", RX, top, COL, h); group("pictureAdv", RX, top + 32, COL)
+
+    local y = top + h + 12
+    panel("SOURCE BEHAVIOUR", LX, y, COL, 156)
+    local n = group("sourceAdv", LX, y + 32, COL)
+    label("Signal lock", LX + 12, n + 4, 70, 14, { size = 10, color = Nikita.Text })
+    combo("SignalLockSource", LX + 80, n, 100)
+    button("SignalLockOn", "LOCK", Nikita.Purple, LX + 186, n, 48, 22, nil, 8)
+    button("SignalLockOff", "UNLOCK", Nikita.Purple, LX + 238, n, 48, 22, nil, 8)
+    panel("SYSTEM", RX, y, COL, 156); n = group("system", RX, y + 32, COL)
+    button("SetClock", "SET DISPLAY CLOCK FROM CORE", Nikita.Purple, RX + 12, n + 4, COL - 24, 24)
+
+    y = y + 168
+    panel("BURN PROTECTION", LX, y, COL, 156); n = group("burn", LX, y + 32, COL)
+    label("HOUR", LX + 90, n, 60, 12, { align = "Center" }); label("MINUTE", LX + 156, n, 60, 12, { align = "Center" })
+    label("Start", LX + 12, n + 18, 60, 14, { size = 10, color = Nikita.Text }); edit("BurnStartHour", LX + 90, n + 14, 60); edit("BurnStartMinute", LX + 156, n + 14, 60)
+    label("End", LX + 12, n + 46, 60, 14, { size = 10, color = Nikita.Text }); edit("BurnEndHour", LX + 90, n + 42, 60); edit("BurnEndMinute", LX + 156, n + 42, 60)
+    button("BurnApply", "APPLY", Nikita.Purple, LX + 226, n + 14, 60, 50)
+
+    panel("VIDEO WALL AND ACTIONS", RX, y, COL, 156)
+    for i, v in ipairs({ { "WallRows", "ROWS" }, { "WallColumns", "COLUMNS" }, { "WallPosition", "POSITION" } }) do
+      label(v[2], RX + 12 + (i - 1) * 66, y + 28, 60, 12, { align = "Center" }); edit(v[1], RX + 12 + (i - 1) * 66, y + 42, 60)
+    end
+    button("WallApply", "APPLY", Nikita.Purple, RX + 214, y + 42, 72, 22)
+    action("OpenCMS", RX + 12, y + 80, 86, 26); action("HotspotOn", RX + 106, y + 80, 86, 26); action("Screenshot", RX + 200, y + 80, 86, 26)
+    button("Reboot", "REBOOT", Nikita.Orange, RX + 12, y + 116, 86, 28)
+    if resetShown(props) then button("FactoryReset", "FACTORY RESET (HOLD 3 s)", Nikita.Fault, RX + 106, y + 116, 180, 28, "Momentary", 9) end
+    confirmPanel(y + 168)
+
+  elseif page == "Setup" then
+    panel("CONNECTION", LX, top, COL, 236)
+    local y = top + 32
+    for _, r in ipairs({ { "IPAddress", "IP address" }, { "Port", "Port" }, { "DisplayID", "Display ID" }, { "MACAddress", "MAC address (wake-up)" }, { "BroadcastAddress", "Broadcast address" } }) do
+      label(r[2], LX + 12, y + 4, 130, 14, { size = 10, color = Nikita.Text }); edit(r[1], LX + 146, y, COL - 158); y = y + ROW
+    end
+    button("Connect", "CONNECT", Nikita.Purple, LX + 12, y + 4, COL - 24, 24, "Toggle")
+    label("Empty broadcast address: x.x.x.255 of the IP address.", LX + 12, y + 36, COL - 24, 14)
+    panel("DISPLAY INFORMATION", RX, top, COL, 236)
+    y = top + 32
+    for _, r in ipairs({ { "Brand", "Brand" }, { "Model", "Model" }, { "SoftwareVersion", "Software version" }, { "SerialNumber", "Serial number" }, { "DeviceID", "Device ID" }, { "ReportedNetwork", "IP / mask" }, { "Temperature", "Temperature" } }) do
+      label(r[2], RX + 12, y + 4, 90, 14, { size = 10, color = Nikita.Text }); textOut(r[1], RX + 104, y, COL - 116, 22, 8); y = y + ROW
+    end
+    panel("STATUS", M, top + 248, W - 2 * M, 66); textOut("Status", M + 12, top + 276, W - 2 * M - 24, 26, 10)
+    layout["Status"].IsReadOnly = nil; layout["Status"].Color = nil
+    panel("MAC REPORTED BY THE DISPLAY", M, top + 326, W - 2 * M, 84)
+    textOut("ReportedMAC", M + 12, top + 354, 180, 24)
+    button("UseReportedMAC", "USE THIS MAC FOR WAKE-UP", Nikita.Purple, M + 204, top + 354, 200, 24)
+    label("A display can have a wired and a Wi-Fi MAC. Wake-up needs the wired one: test power on after you change it.", M + 12, top + 386, W - 2 * M - 24, 14)
+
+  else -- About
+    panel("ABOUT", M, top, W - 2 * M, 176)
+    label("Hisense Commercial Display", M + 12, top + 40, W - 2 * M - 24, 24, { size = 18, bold = true, align = "Center", color = Nikita.Text })
+    label("Version " .. PluginInfo.Version, M + 12, top + 72, W - 2 * M - 24, 16, { size = 11, align = "Center" })
+    label(BrandLine, M + 12, top + 108, W - 2 * M - 24, 20, { size = 13, bold = true, align = "Center", color = Nikita.Text })
+    label("The display protocol has no password: keep displays on a protected control network.", M + 12, top + 144, W - 2 * M - 24, 14, { align = "Center" })
+  end
+
+  -- Background, header and panels are drawn first, labels above them.
+  local H = bottom + M
+  local back = {
+    { Type = "GroupBox", Fill = Nikita.BG, StrokeWidth = 0, Position = { 0, 0 }, Size = { W, H } },
+    { Type = "GroupBox", Fill = Nikita.Panel, StrokeWidth = 0, CornerRadius = 0, Position = { 0, 0 }, Size = { W, HEADER } },
+    { Type = "Label", Text = BrandLine, FontSize = 11, FontStyle = "Bold", HTextAlign = "Left", Color = Nikita.Text, Position = { M, 18 }, Size = { 300, 18 } },
+    { Type = "Label", Text = GetPrettyName(props), FontSize = 13, FontStyle = "Bold", HTextAlign = "Right", Color = Nikita.Text, Position = { W - M - 280, 17 }, Size = { 280, 20 } },
+  }
+  local seg = math.floor(W / 3)
+  for i, col in ipairs({ Nikita.Purple, Nikita.Pink, Nikita.Orange }) do
+    back[#back + 1] = { Type = "GroupBox", Fill = col, StrokeWidth = 0, CornerRadius = 0, Position = { (i - 1) * seg, HEADER - 2 }, Size = { i == 3 and W - 2 * seg or seg, 2 } }
+  end
+  local all = {}
+  for _, list in ipairs({ back, bodies, graphics }) do for _, g in ipairs(list) do all[#all + 1] = g end end
+  return layout, all
+end
+
+-- ============================================================
+-- Protocol functions
+-- ============================================================
+-- cmd: 4-byte string, id: number, data: string (may be empty)
+function BuildFrame(cmd, id, data)
+  local body = cmd .. string.char(id) .. (data or "")
+  local len = #body + 1
+  local x = len
+  for i = 1, #body do x = x ~ body:byte(i) end
+  return "\xDD\xFF\x00" .. string.char(len) .. body .. string.char(x) .. "\xBB\xCC"
+end
+
+-- Returns a list of {cmd=, id=, data=} and the unused remainder of the buffer.
+-- Uses the length field: never split on CD CD, those bytes can occur in data.
+function ParseFrames(buf)
+  local out = {}
+  while true do
+    local s = buf:find("\xAB\xAB", 1, true)
+    if not s then
+      return out, (buf:sub(-1) == "\xAB") and "\xAB" or ""
+    end
+    buf = buf:sub(s)
+    if #buf < 4 then return out, buf end
+    local len = buf:byte(3) * 256 + buf:byte(4)
+    if len < 6 or len > 512 then
+      buf = buf:sub(2)
+    else
+      local total = 4 + len + 2
+      if #buf < total then return out, buf end
+      local x = buf:byte(3)
+      for i = 4, 3 + len do x = x ~ buf:byte(i) end
+      if x == buf:byte(4 + len) and buf:sub(total - 1, total) == "\xCD\xCD" then
+        out[#out + 1] = { cmd = buf:sub(5, 8), id = buf:byte(9), data = buf:sub(10, 3 + len) }
+        buf = buf:sub(total + 1)
+      else
+        buf = buf:sub(2)
+      end
+    end
+  end
+end
+
+function ParseStatus(d)
+  if #d < 6 then return nil end
+  return {
+    volume = d:byte(1),
+    source = string.format("%02X%02X", d:byte(2), d:byte(3)),
+    power  = d:byte(4) == 0x00,
+    mute   = d:byte(5) == 0x01,
+    signal = d:byte(6) == 0x01
+  }
+end
+
+function MagicPacket(mac)
+  local hex = mac:gsub("[^%x]", "")
+  if #hex ~= 12 then return nil end
+  local bytes = hex:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
+  return string.rep("\xFF", 6) .. string.rep(bytes, 16)
+end
+
+-- ============================================================
+-- Runtime
+-- ============================================================
+if Controls then
+  print(BrandLine .. " | Hisense Commercial Display " .. PluginInfo.Version)
+
+  -- Timing, in seconds
+  local TICK = 0.1
+  local REPLY_TIMEOUT, MAX_RETRIES, MISSED_LIMIT = 2, 2, 3
+  local CONNECT_RETRY = 5
+  local WAKE_RESEND, WAKE_LIMIT = 30, 90
+  local COOLING_LIMIT = 30      -- power off acknowledged but still answering
+  local SHUTDOWN_GUARD = 20     -- "power on" replies this soon after power off are stale
+  local WAKE_AFTER_COOLING = 10 -- let the display finish shutting down first
+  local SLOW_POLL = 60
+  local SLIDER_INTERVAL = 0.2
+  local SETTLE = 1              -- ignore polled values this long after a user change
+  local CONFIRM_WINDOW = 10
+  local RESET_HOLD = 3
+  local VOLUME_STEP = 2
+
+  local CMD_POWER, CMD_SCREEN, CMD_SOURCE = "\xC1\x15\x00\x00", "\xC1\x31\x00\x00", "\xC1\x08\x00\x00"
+  local CMD_VOLUME, CMD_MUTE, CMD_STATUS = "\xC1\x27\x00\x00", "\xC1\x26\x00\x00", "\xC1\x28\x00\x00"
+  local CMD_ERROR = "\xFF\xFF\xFF\xFF"
+  -- Q-SYS status indicator codes
+  local ST_OK, ST_FAULT, ST_NOT_PRESENT, ST_MISSING, ST_INIT = 0, 2, 3, 4, 5
+
+  local POLL = Properties["Poll Interval"].Value
+  local DEBUG = Properties["Debug Print"].Value
+  local logIO = DEBUG == "Tx/Rx" or DEBUG == "All"
+  local logFn = DEBUG == "Function Calls" or DEBUG == "All"
+
+  -- Controls that exist with the current properties.
+  local exists = {}
+  for _, c in ipairs(GetControls(Properties)) do exists[c.Name] = true end
+
+  local function hex(s) return (s:gsub(".", function(c) return string.format("%02X ", c:byte()) end)):sub(1, -2) end
+  local function fn(name, ...)
+    if not logFn then return end
+    local a = { ... }
+    for i = 1, select("#", ...) do a[i] = tostring(a[i]) end
+    print("CALL " .. name .. "(" .. table.concat(a, ", ") .. ")")
+  end
+
+  -- ---------- State ----------
+  local clock = 0               -- seconds since start, advanced by the tick timer
+  local state = nil             -- Disabled Connecting Offline On Warming Cooling Off Fault
+  local stateSince = 0
+  local linkUp = false
+  local nextConnect, nextPoll, nextSlow, checkAt = 0, 0, 0, 0
+  local rx, misses, infoDone = "", 0, false
+  local userQ, pollQ, inFlight = {}, {}, nil
+  local lastSent, lastUser, known = {}, {}, {}
+  local unsupported = {}        -- queries this display does not answer
+  local updating = false        -- true while the plugin itself writes a control
+  local status = nil            -- last overall status
+  local deferred = {}           -- source / volume / mute requested while warming
+  local pendingOn, pendingOff = false, false
+  local powerOffSent = false
+  local guardUntil = 0
+  local wakeLeft, wakeAt, warmStart, wakeResent, serialAt = 0, 0, 0, false, 0
+  local confirm = nil
+  local resetSince, keyCount = nil, 0
+  local lastSourceLabel, loggedCodes = nil, {}
+
+  -- Sockets and the timer stay global so they are never garbage-collected.
+  DisplaySocket = TcpSocket.New()
+  WakeSocket = UdpSocket.New()
+  TickTimer = Timer.New()
+
+  -- ---------- Control helpers ----------
+  local function write(f) local was = updating; updating = true; f(); updating = was end
+  local function setText(name, s) if Controls[name].String ~= s then write(function() Controls[name].String = s end) end end
+  local function setBool(name, b) write(function() Controls[name].Boolean = b end) end
+  local function setValue(name, v) write(function() Controls[name].Value = v end) end
+  local function message(s) fn("message", s); setText("Message", s) end
+  local function on(name, f)
+    if exists[name] then
+      Controls[name].EventHandler = function(c) if not updating then fn(name, c.String); f(c) end end
+    end
+  end
+
+  local STATE_VIEW = {
+    Disabled   = { ST_NOT_PRESENT, "Not connected" },
+    Connecting = { ST_INIT, "Connecting" },
+    Offline    = { ST_MISSING, "Offline" },
+    On         = { ST_OK, "On" },
+    Warming    = { ST_INIT, "Warming up" },
+    Cooling    = { ST_INIT, "Turning off" },
+    Off        = { ST_OK, "Off" },
+    Fault      = { ST_FAULT, "Did not wake" },
+  }
+  local function showPower() setBool("PowerToggle", state == "On" or state == "Warming") end
+
+  local function setState(new, msg)
+    if state ~= new then fn("setState", state, new); state = new; stateSince = clock end
+    local v = STATE_VIEW[new]
+    write(function() Controls.Status.Value = v[1]; Controls.Status.String = v[2] end)
+    setText("PowerState", v[2])
+    showPower()
+    if new ~= "On" then
+      setBool("Signal", false); setBool("ScreenState", false); setText("CurrentSource", "")
+      for _, s in ipairs(SOURCES) do if exists["Source" .. s.name] then setBool("Source" .. s.name, false) end end
+    end
+    if msg then message(msg) end
+  end
+
+  -- ---------- Command queue ----------
+  -- item = { key, label, cmd, data, throttle, onReply, onFail, isPoll, noRetry }
+  local function enqueue(q, item)
+    for i, it in ipairs(q) do
+      if it.key == item.key then q[i] = item; return end
+    end
+    q[#q + 1] = item
+  end
+  local function transmit(item)
+    local f = BuildFrame(item.cmd, math.floor(Controls.DisplayID.Value), item.data)
+    if logIO then print("TX " .. item.label .. ": " .. hex(f)) end
+    lastSent[item.key] = clock
+    if item.onSent then item.onSent() end
+    local ok, err = pcall(function() DisplaySocket:Write(f) end)
+    if not ok then print("TCP write failed: " .. tostring(err)) end
+  end
+  local function pump()
+    if inFlight or not linkUp then return end
+    local item
+    for i, it in ipairs(userQ) do
+      if not it.throttle or clock - (lastSent[it.key] or -99) >= it.throttle - 0.001 then item = table.remove(userQ, i); break end
+    end
+    item = item or table.remove(pollQ, 1)
+    if not item then return end
+    item.tries = (item.tries or 0) + 1
+    item.sentAt = clock
+    inFlight = item
+    transmit(item)
+  end
+  local function user(item)
+    lastUser[item.key] = clock
+    enqueue(userQ, item)
+    checkAt = clock + SETTLE + 0.1   -- read the result back once it has settled
+    nextPoll = math.min(nextPoll, checkAt)
+    pump()
+  end
+  local function busy(key)
+    if inFlight and inFlight.key == key then return true end
+    for _, it in ipairs(userQ) do if it.key == key then return true end end
+    return lastUser[key] ~= nil and clock - lastUser[key] < SETTLE
+  end
+  local function clearLink()
+    linkUp, rx, misses, infoDone = false, "", 0, false
+    userQ, pollQ, inFlight = {}, {}, nil
+  end
+
+  -- Settings, source, volume and mute can only be sent to a running display.
+  local function ready()
+    if linkUp and state == "On" then return true end
+    message(state == "Warming" and "Display is warming up: only source, volume and mute are kept until it is on."
+      or "Not sent. Display state: " .. STATE_VIEW[state][2] .. ".")
+    return false
+  end
+
+  -- ---------- Everyday commands ----------
+  local SOURCE_BY_NAME, SOURCE_BY_CODE = {}, { [HOME_SOURCE.code] = HOME_SOURCE.label }
+  for _, s in ipairs(SOURCES) do
+    SOURCE_BY_NAME[s.name] = s
+    if s.status then SOURCE_BY_CODE[s.status] = s.label end
+  end
+
+  local function showSource()
+    for _, s in ipairs(SOURCES) do
+      if exists["Source" .. s.name] then
+        setBool("Source" .. s.name, state == "On" and status ~= nil and s.status ~= nil and s.status == status.source)
+      end
+    end
+    if state ~= "On" or not status then return end
+    local code = status.source
+    local label = SOURCE_BY_CODE[code]
+    if not label then
+      local spaced = code:sub(1, 2) .. " " .. code:sub(3, 4)
+      label = "Unknown (" .. spaced .. ")"
+      local note = "Unknown source code " .. spaced .. " (last source selected here: " .. (lastSourceLabel or "none") .. ")"
+      if not loggedCodes[note] then loggedCodes[note] = true; print(note) end
+    end
+    setText("CurrentSource", label)
+  end
+  local function showVolume() if status and not deferred.volume then setValue("Volume", status.volume) end end
+  local function showMute() if status and deferred.mute == nil then setBool("Mute", status.mute) end end
+
+  local function failed(what, why, revert)
+    message(what .. (why == "refused" and " was refused by the display." or ": no reply from the display."))
+    if revert then revert() end
+  end
+
+  local function sendSource(name)
+    local s = SOURCE_BY_NAME[name]
+    lastSourceLabel = s.label
+    user({ key = "source", label = "Source " .. s.label, cmd = CMD_SOURCE, data = string.char(s.select),
+      onReply = function() message("Source " .. s.label .. " selected.") end,
+      onFail = function(why) failed("Source " .. s.label, why, showSource) end })
+  end
+  local function sendVolume(v)
+    user({ key = "volume", label = "Volume " .. v, cmd = CMD_VOLUME, data = string.char(v), throttle = SLIDER_INTERVAL,
+      onReply = function(d) if status then status.volume = #d > 0 and d:byte(1) or v end end,
+      onFail = function(why) failed("Volume", why, showVolume) end })
+  end
+  local function sendMute(m)
+    user({ key = "mute", label = "Mute " .. tostring(m), cmd = CMD_MUTE, data = m and "\x01" or "\x00",
+      onReply = function() if status then status.mute = m end; if not busy("mute") then showMute() end end,
+      onFail = function(why) failed("Mute", why, showMute) end })
+  end
+
+  local function selectSource(name)
+    if state == "Warming" then deferred.source = name; message(SOURCE_BY_NAME[name].label .. " will be selected when the display is on.")
+    elseif ready() then sendSource(name) end
+  end
+  local volumeTarget = nil
+  local function setVolume(v)
+    v = math.max(0, math.min(100, math.floor(v + 0.5)))
+    if state == "Warming" then deferred.volume = v
+    elseif ready() then volumeTarget = v; sendVolume(v)
+    else showVolume(); return end
+    setValue("Volume", v)
+  end
+  local function stepVolume(d)
+    local base = deferred.volume or (busy("volume") and volumeTarget) or (status and status.volume)
+    if base then setVolume(base + d) else message("Volume is not known yet.") end
+  end
+  local function setMute(m)
+    if state == "Warming" then deferred.mute = m
+    elseif ready() then sendMute(m)
+    else showMute() end
+  end
+
+  -- ---------- Power ----------
+  local function broadcastAddress()
+    local b = Controls.BroadcastAddress.String:gsub("%s", "")
+    if b ~= "" then return b end
+    local net = Controls.IPAddress.String:match("^%s*(%d+%.%d+%.%d+)%.%d+%s*$")
+    return net and net .. ".255" or "255.255.255.255"
+  end
+  local function sendWake()
+    local packet = MagicPacket(Controls.MACAddress.String)
+    if not packet then wakeLeft = 0; return end
+    local ok, err = pcall(function() WakeSocket:Send(broadcastAddress(), 9, packet) end)
+    if not ok then
+      print("Wake-on-LAN send failed: " .. tostring(err))
+      message("The wake-up packet could not be sent. See the debug log.")
+    elseif logIO then print("TX Wake-on-LAN to " .. broadcastAddress() .. ":9") end
+  end
+  local function burstWake(at) if MagicPacket(Controls.MACAddress.String) then wakeLeft, wakeAt = 3, at end end
+
+  local function startWarming(delay, msg)
+    fn("startWarming", delay)
+    pendingOn, pendingOff, deferred = false, false, {}
+    warmStart, wakeResent, serialAt = clock + delay, false, 0
+    burstWake(warmStart)
+    nextConnect, nextPoll = math.min(nextConnect, clock + CONNECT_RETRY), clock
+    setState("Warming", msg or "Waking the display. This takes about 50 seconds.")
+  end
+
+  local function enterOff()
+    powerOffSent = false
+    setState("Off", "Display is off.")
+    if pendingOn then startWarming(WAKE_AFTER_COOLING) end
+  end
+
+  local function startCooling()
+    guardUntil = clock + SHUTDOWN_GUARD
+    nextPoll = clock + 2
+    setState("Cooling", "Turning off.")
+  end
+  local function sendPowerOff()
+    user({ key = "power", label = "Power off", cmd = CMD_POWER, data = "\xAA\xAA",
+      onSent = function() powerOffSent = true end,
+      onReply = startCooling,
+      onFail = function(why)
+        powerOffSent = false
+        if why == "refused" then failed("Power off", why) else startCooling() end
+      end })
+  end
+
+  local function powerOn()
+    if state == "Disabled" then message("Enter the IP address and turn on CONNECT first.")
+    elseif state == "On" then
+      -- Cancel a power off that has not been sent yet.
+      for i = #userQ, 1, -1 do if userQ[i].key == "power" then table.remove(userQ, i) end end
+      if powerOffSent then pendingOn = true end
+    elseif state == "Warming" then pendingOff = false
+    elseif state == "Cooling" then pendingOn = true; message("The display will be turned on again when it has shut down.")
+    elseif not linkUp and not MagicPacket(Controls.MACAddress.String) then
+      message("Cannot turn on: enter the display's wired MAC address on the Setup page.")
+    else startWarming(0) end
+    showPower()
+  end
+  local function powerOff()
+    if state == "On" then
+      pendingOn = false
+      if not powerOffSent then sendPowerOff() end
+    elseif state == "Warming" then pendingOff = true; message("The display will be turned off as soon as it answers.")
+    elseif state == "Cooling" then pendingOn = false
+    elseif state == "Fault" then setState("Offline", "Wake-up fault cleared. The display is not answering.")
+    elseif state ~= "Off" then message("Cannot turn off: there is no connection to the display.") end
+    showPower()
+  end
+
+  -- ---------- Settings ----------
+  local SETTING = {}
+  for _, s in ipairs(SETTINGS) do SETTING[s.name] = s end
+
+  local function decode(s, d)
+    if s.prefix and d:sub(1, #s.prefix) == s.prefix then d = d:sub(#s.prefix + 1) end
+    if #d == 0 then return nil end
+    local v = d:byte(1)
+    if s.kind == "bool" then
+      if v > 1 then return nil end
+      return (v == 1) ~= (s.invert == true)
+    end
+    return v
+  end
+  local function enumLabel(s, v)
+    for _, list in ipairs({ s.choices, s.extra or {} }) do
+      for _, c in ipairs(list) do if c[1] == v then return c[2] end end
+    end
+    return string.format("Unknown (%02X)", v)
+  end
+  local function showSetting(s)
+    local v = known[s.name]
+    if not exists[s.name] then return end
+    if s.kind == "bool" then setBool(s.name, v == true)
+    elseif v == nil then if s.kind == "enum" then setText(s.name, "") end
+    elseif s.kind == "enum" then setText(s.name, enumLabel(s, v))
+    else setValue(s.name, v) end
+  end
+  local function learn(s, d)
+    local v = decode(s, d)
+    if v == nil then print(s.label .. ": unexpected reply data " .. hex(d)); return end
+    known[s.name] = v
+    if not busy(s.name) then showSetting(s) end
+  end
+  local function sendSetting(s, v)
+    local byte = v
+    if s.kind == "bool" then byte = (v ~= (s.invert == true)) and 1 or 0 end
+    local data = (s.prefix or "") .. string.char(byte)
+    user({ key = s.name, label = s.label, cmd = s.set, data = data, throttle = s.kind == "range" and SLIDER_INTERVAL or nil,
+      onReply = function()
+        known[s.name] = v
+        -- A newer value may already be waiting: leave the control alone then.
+        for _, it in ipairs(userQ) do if it.key == s.name then return end end
+        showSetting(s)
+      end,
+      onFail = function(why) failed(s.label, why, function() showSetting(s) end) end })
+  end
+
+  local function clearConfirm()
+    confirm = nil
+    setText("ConfirmText", "Nothing to confirm.")
+    write(function() Controls.Confirm.IsDisabled = true end)
+  end
+  local function askConfirm(text, act)
+    confirm = { untilTime = clock + CONFIRM_WINDOW, act = act }
+    setText("ConfirmText", text .. " Press CONFIRM within " .. CONFIRM_WINDOW .. " seconds.")
+    write(function() Controls.Confirm.IsDisabled = false end)
+  end
+
+  local function settingChanged(s, c)
+    if not ready() then showSetting(s); return end
+    local v
+    if s.kind == "bool" then
+      v = c.Boolean
+      if s.confirm and v == s.confirmOn then
+        setBool(s.name, not v)
+        askConfirm(s.confirm, function() if ready() then setBool(s.name, v); sendSetting(s, v) end end)
+        return
+      end
+    elseif s.kind == "enum" then
+      for _, ch in ipairs(s.choices) do if ch[2] == c.String then v = ch[1] end end
+      if v == nil then showSetting(s); return end
+    else
+      v = math.max(s.min, math.min(s.max, math.floor(c.Value + 0.5)))
+      if s.skip and s.skip[v] then v = s.skip[v]; setValue(s.name, v) end
+    end
+    sendSetting(s, v)
+  end
+
+  -- One command without feedback. Every press is sent, in order.
+  local function oneShot(label, cmd, data, after)
+    if not ready() then return end
+    keyCount = keyCount + 1
+    user({ key = "once" .. keyCount, label = label, cmd = cmd, data = data,
+      onReply = function() message(label .. ": accepted."); if after then after() end end,
+      onFail = function(why) failed(label, why) end })
+  end
+
+  -- ---------- Queries ----------
+  local function query(key, cmd, onReply)
+    if unsupported[cmd] then return end
+    enqueue(pollQ, { key = "q:" .. key, label = "Query " .. key, cmd = cmd, data = "", isPoll = true, onReply = onReply,
+      onFail = function(why)
+        unsupported[cmd] = true
+        print("Query " .. key .. (why == "refused" and " refused" or " not answered") .. ": skipped until the next connection.")
+      end })
+  end
+  local function readable(d)
+    local s = d:gsub("%z+$", "")
+    if s ~= "" and not s:find("[^\x20-\x7E]") then return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+    return hex(d)
+  end
+  local function macText(d) return (hex(d):gsub(" ", ":"):lower()) end
+
+  local function queryInfo()
+    for _, q in ipairs({ { "Model", "\xC1\xFE\x00\x02" }, { "Brand", "\xC1\xFE\x00\x01" }, { "SerialNumber", "\xC1\xFF\x00\x0B" }, { "DeviceID", "\xC1\xFF\x00\x0D" } }) do
+      query(q[1], q[2], function(d) setText(q[1], readable(d)) end)
+    end
+    query("SoftwareVersion", "\xC1\x1B\x00\x00", function(d)
+      setText("SoftwareVersion", #d == 3 and string.format("20%02d-%02d-%02d", d:byte(1, 3)) or hex(d))
+    end)
+    query("MAC", "\xC1\x6C\x00\x00", function(d)
+      if #d ~= 6 then return end
+      local mac = macText(d)
+      setText("ReportedMAC", mac)
+      local mine = Controls.MACAddress.String:gsub("[^%x]", ""):lower()
+      if mine == "" then message("The display reports MAC " .. mac .. ". Check it on the Setup page and press USE THIS MAC.")
+      elseif mine ~= mac:gsub(":", "") then print("MAC reported by the display (" .. mac .. ") differs from the MAC used for wake-up.") end
+    end)
+    query("IP settings", "\xC1\x1B\x20\x00", function(d)
+      if #d >= 8 then setText("ReportedNetwork", string.format("%d.%d.%d.%d / %d.%d.%d.%d", d:byte(1, 8))) else setText("ReportedNetwork", hex(d)) end
+    end)
+  end
+
+  local BACKLIGHT_MODES = { [1] = "Bright", [2] = "Soft", [3] = "Auto", [4] = "Ambient 04", [5] = "Ambient 05", [6] = "Custom" }
+  local function querySlow()
+    query("Temperature", "\xC1\xFE\x00\x00", function(d) if #d > 0 then setText("Temperature", d:byte(1) .. " °C") end end)
+    query("Panel", "\xC1\x32\x00\x01", function(d)
+      if #d > 0 and state == "On" and not busy("screen") then setBool("ScreenState", d:byte(1) == 1) end
+    end)
+    query("Backlight mode", "\xC1\x3E\x00\x24", function(d)
+      if #d == 0 then return end
+      setText("BacklightMode", BACKLIGHT_MODES[d:byte(1)] or string.format("Unknown (%02X)", d:byte(1)))
+      if d:byte(1) == 6 and #d >= 2 then learn(SETTING.Backlight, d) end
+    end)
+    for _, s in ipairs(SETTINGS) do
+      if s.query and exists[s.name] then query(s.name, s.query, function(d) learn(s, d) end) end
+    end
+  end
+
+  -- ---------- Overall status ----------
+  local function flushDeferred()
+    local d = deferred
+    deferred = {}
+    if d.source then sendSource(d.source) end
+    if d.volume then volumeTarget = d.volume; sendVolume(d.volume) end
+    if d.mute ~= nil then sendMute(d.mute) end
+  end
+
+  local function onStatus(d)
+    local st = ParseStatus(d)
+    if not st then print("Unexpected status reply: " .. hex(d)); return end
+    -- Straight after a power off the display still answers "on" for a while.
+    local stale = st.power and state ~= "On" and clock < guardUntil
+    if st.power and not stale then
+      status = st
+      if state ~= "On" and state ~= "Cooling" then
+        wakeLeft = 0
+        setState("On", "Display is on.")
+        if pendingOff then pendingOff = false; deferred = {}; sendPowerOff() else flushDeferred() end
+      end
+      if state == "On" then
+        if not busy("volume") then showVolume() end
+        if not busy("mute") then showMute() end
+        if not busy("source") then showSource() end
+        setBool("Signal", st.signal)
+        if not infoDone then infoDone = true; queryInfo(); querySlow(); nextSlow = clock + SLOW_POLL end
+      end
+    elseif not st.power then
+      if state == "Cooling" then enterOff()
+      elseif state == "Warming" then
+        -- Assumption: this serial command may do nothing over the network.
+        if clock >= warmStart and clock >= serialAt then
+          serialAt = clock + 10
+          user({ key = "power", label = "Power on (serial fallback)", cmd = CMD_POWER, data = "\xBB\xBB" })
+        end
+      elseif state ~= "Fault" and state ~= "Off" then enterOff() end
+    end
+  end
+
+  -- ---------- Link ----------
+  local function drop(reason)
+    if not linkUp then return end
+    print("Connection lost: " .. reason)
+    clearLink()
+    nextConnect = clock + CONNECT_RETRY
+    if state == "Cooling" or (state == "On" and powerOffSent) then
+      guardUntil = math.max(guardUntil, clock + CONNECT_RETRY)
+      enterOff()
+    elseif state == "On" then
+      pendingOn = false
+      setState("Offline", "No connection. The display was switched off by the remote, went to sleep, lost power or lost the network.")
+    end
+    powerOffSent = false
+  end
+  local function closeSocket() pcall(function() DisplaySocket:Disconnect() end) end
+
+  local function configured() return Controls.IPAddress.String:match("%S") ~= nil and Controls.Connect.Boolean end
+  local function tryConnect()
+    nextConnect = clock + CONNECT_RETRY
+    closeSocket()
+    local ip = Controls.IPAddress.String:gsub("%s", "")
+    fn("connect", ip, Controls.Port.Value)
+    local ok, err = pcall(function() DisplaySocket:Connect(ip, math.floor(Controls.Port.Value)) end)
+    if not ok then print("TCP connect failed: " .. tostring(err)) end
+  end
+  local function restart()
+    clearLink()
+    closeSocket()
+    status, known, unsupported, deferred, wakeLeft = nil, {}, {}, {}, 0
+    pendingOn, pendingOff, powerOffSent, guardUntil = false, false, false, 0
+    for _, n in ipairs({ "Brand", "Model", "SoftwareVersion", "SerialNumber", "DeviceID", "Temperature", "ReportedNetwork", "ReportedMAC", "BacklightMode" }) do setText(n, "") end
+    for _, s in ipairs(SETTINGS) do showSetting(s) end
+    clearConfirm()
+    if configured() then setState("Connecting", "Connecting to the display."); nextConnect = clock
+    else setState("Disabled", "Enter the IP address on the Setup page and turn on CONNECT.") end
+  end
+
+  local function onFrame(f)
+    if logIO then print("RX " .. hex(f.cmd) .. " | " .. string.format("%02X", f.id) .. " | " .. hex(f.data)) end
+    local isError = f.cmd == CMD_ERROR
+    if not isError and f.id ~= math.floor(Controls.DisplayID.Value) then return end
+    misses = 0
+    local item = inFlight
+    if item and (isError or item.cmd == f.cmd) then
+      inFlight = nil
+      if isError then
+        if item.onFail then item.onFail("refused") end
+      elseif item.onReply then item.onReply(f.data) end
+    end
+  end
+
+  DisplaySocket.ReadTimeout = 0
+  DisplaySocket.WriteTimeout = 5
+  DisplaySocket.ReconnectTimeout = 0   -- the tick timer reconnects
+  DisplaySocket.EventHandler = function(s, evt, err)
+    if evt == TcpSocket.Events.Connected then
+      if not configured() then closeSocket(); return end
+      fn("connected")
+      clearLink()
+      linkUp, unsupported, nextPoll = true, {}, clock
+    elseif evt == TcpSocket.Events.Data then
+      rx = rx .. (s:Read(s.BufferLength) or "")
+      local frames
+      frames, rx = ParseFrames(rx)
+      for _, f in ipairs(frames) do onFrame(f) end
+      pump()
+    elseif evt ~= TcpSocket.Events.Reconnect then
+      drop(tostring(evt) .. " " .. tostring(err or ""))
+    end
+  end
+
+  local function checkReply()
+    local item = inFlight
+    if not item or clock - item.sentAt < REPLY_TIMEOUT - 0.001 then return end
+    inFlight, rx = nil, ""
+    if logIO then print("No reply: " .. item.label) end
+    if item.isStatus then
+      misses = misses + 1
+      if misses >= MISSED_LIMIT or state == "Cooling" then drop("no reply to status queries"); closeSocket() end
+    elseif item.tries <= MAX_RETRIES then
+      if item.isPoll then enqueue(pollQ, item)   -- to the back, so user commands go first
+      else
+        -- A newer value for the same setting replaces the retry.
+        for _, it in ipairs(userQ) do if it.key == item.key then return end end
+        table.insert(userQ, 1, item)
+      end
+    elseif item.onFail then item.onFail("timeout") end
+  end
+
+  local function tick()
+    clock = clock + TICK
+    -- Wake packets: three, one second apart
+    if wakeLeft > 0 and clock >= wakeAt then
+      wakeLeft, wakeAt = wakeLeft - 1, clock + 1
+      sendWake()
+    end
+    if state == "Warming" then
+      local t = clock - warmStart
+      if t >= WAKE_LIMIT then
+        wakeLeft, deferred = 0, {}
+        if pendingOff then pendingOff = false; setState("Offline", "The display did not answer, so it could not be turned off.")
+        else setState("Fault", "The display did not wake up. Check the MAC address, wired wake-up, mains power and that the Core is on the same subnet.") end
+      elseif t >= WAKE_RESEND and not wakeResent then wakeResent = true; burstWake(clock) end
+    elseif state == "Cooling" and clock - stateSince >= COOLING_LIMIT then
+      powerOffSent = false
+      setState("On", "The display acknowledged power off but is still on.")
+      if pendingOn then pendingOn = false end
+    elseif state == "Connecting" and clock - stateSince >= 2 * CONNECT_RETRY then
+      setState("Offline", "The display does not answer. If it is off, press ON to wake it.")
+    end
+    if confirm and clock >= confirm.untilTime then clearConfirm() end
+    if resetSince and clock - resetSince >= RESET_HOLD then
+      resetSince = nil
+      oneShot("Factory reset", "\xC1\x10\x00\x00", "")
+    end
+    if not linkUp then
+      if state ~= "Disabled" and clock >= nextConnect then tryConnect() end
+      return
+    end
+    checkReply()
+    if not linkUp then return end
+    if clock >= nextPoll then
+      nextPoll = clock + ((state == "Cooling" or state == "Warming") and 2 or POLL)
+      if checkAt > clock then nextPoll = math.min(nextPoll, checkAt) end
+      -- The status query goes before all other queries.
+      local waiting = inFlight and inFlight.isStatus
+      for _, it in ipairs(pollQ) do waiting = waiting or it.isStatus end
+      if not waiting then
+        table.insert(pollQ, 1, { key = "q:status", label = "Query status", cmd = CMD_STATUS, data = "", isStatus = true, onReply = onStatus })
+      end
+    end
+    if state == "On" and infoDone and clock >= nextSlow then nextSlow = clock + SLOW_POLL; querySlow() end
+    pump()
+  end
+
+  -- ---------- Event handlers ----------
+  on("PowerOn", powerOn)
+  on("PowerOff", powerOff)
+  on("PowerToggle", function(c) if c.Boolean then powerOn() else powerOff() end end)
+  local function screen(isOn)
+    if not ready() then return end
+    user({ key = "screen", label = isOn and "Screen on" or "Screen off", cmd = CMD_SCREEN, data = isOn and "\x01" or "\x00",
+      onReply = function() setBool("ScreenState", isOn); message(isOn and "Screen is on." or "Screen is off. The display stays on the network.") end,
+      onFail = function(why) failed("Screen command", why) end })
+  end
+  on("ScreenOn", function() screen(true) end)
+  on("ScreenOff", function() screen(false) end)
+  for _, s in ipairs(SOURCES) do
+    on("Source" .. s.name, function(c)
+      local pressed = c.Boolean
+      showSource()             -- buttons light from the display's own status
+      if pressed then selectSource(s.name) end
+    end)
+  end
+  on("Volume", function(c) setVolume(c.Value) end)
+  on("VolumeUp", function() stepVolume(VOLUME_STEP) end)
+  on("VolumeDown", function() stepVolume(-VOLUME_STEP) end)
+  on("Mute", function(c) setMute(c.Boolean) end)
+
+  for _, s in ipairs(SETTINGS) do
+    if exists[s.name] and s.kind == "enum" then
+      local list = {}
+      for _, c in ipairs(s.choices) do list[#list + 1] = c[2] end
+      write(function() Controls[s.name].Choices = list end)
+    end
+    on(s.name, function(c) settingChanged(s, c) end)
+  end
+  on("Confirm", function()
+    local c = confirm
+    clearConfirm()
+    if c then c.act() end
+  end)
+  for _, a in ipairs(ACTIONS) do
+    on(a.name, function() oneShot(a.name, a.cmd, a.data) end)
+  end
+
+  local function num(name) return string.char(math.floor(Controls[name].Value + 0.5)) end
+  local function schedule(which, cmd)
+    on(which .. "ScheduleApply", function()
+      oneShot("Power-" .. which:lower() .. " schedule", cmd, (Controls[which .. "ScheduleEnable"].Boolean and "\x01" or "\x00") .. num(which .. "Hour") .. num(which .. "Minute"))
+    end)
+  end
+  schedule("On", "\xC1\x3E\x00\x00")
+  schedule("Off", "\xC1\x3F\x00\x00")
+
+  if exists.SignalLockSource then
+    local list = {}
+    for _, s in ipairs(SOURCES) do list[#list + 1] = s.label end
+    write(function() Controls.SignalLockSource.Choices = list end)
+  end
+  local function signalLock(flag)
+    for _, s in ipairs(SOURCES) do
+      if s.label == Controls.SignalLockSource.String then
+        oneShot("Signal lock " .. s.label, "\xB1\x31\x00\x00", string.char(s.select) .. flag)
+        return
+      end
+    end
+    message("Choose a source for the signal lock first.")
+  end
+  on("SignalLockOn", function() signalLock("\x01") end)
+  on("SignalLockOff", function() signalLock("\x00") end)
+  on("BurnApply", function()
+    oneShot("Burn protection start", "\xB1\x10\x00\x00", num("BurnStartHour") .. num("BurnStartMinute"))
+    oneShot("Burn protection end", "\xB1\x20\x00\x00", num("BurnEndHour") .. num("BurnEndMinute"))
+  end)
+  on("WallApply", function() oneShot("Video wall", "\xC1\x0A\x00\x00", num("WallRows") .. num("WallColumns") .. num("WallPosition")) end)
+  on("SetClock", function()
+    local t = os.date("*t")
+    oneShot("Set date", "\xC1\x1C\x00\x00", string.char(t.year % 100, t.month, t.day))
+    oneShot("Set time", "\xC1\x1D\x00\x00", string.char(t.hour, t.min, math.min(t.sec, 59)))
+  end)
+  on("Reboot", function()
+    oneShot("Reboot", "\xC1\x1E\x00\x00", "", function()
+      guardUntil = clock + SHUTDOWN_GUARD
+      startWarming(WAKE_RESEND, "The display is restarting.")
+    end)
+  end)
+  on("FactoryReset", function(c) resetSince = c.Boolean and clock or nil end)
+
+  on("UseReportedMAC", function()
+    if MagicPacket(Controls.ReportedMAC.String) then
+      setText("MACAddress", Controls.ReportedMAC.String)
+      message("MAC copied. Test power on: a display can also report a MAC that does not wake it.")
+    else message("The display has not reported a MAC address yet.") end
+  end)
+  on("MACAddress", function(c)
+    if c.String ~= "" and not MagicPacket(c.String) then message("The MAC address is not valid: 12 hexadecimal digits are needed.") end
+  end)
+  for _, n in ipairs({ "IPAddress", "Port", "DisplayID", "Connect" }) do on(n, restart) end
+
+  -- ---------- Start ----------
+  local ok, err = pcall(function() WakeSocket:Open("", 0) end)
+  if not ok then print("Wake-on-LAN socket could not be opened: " .. tostring(err)) end
+  restart()
+  TickTimer.EventHandler = tick
+  TickTimer:Start(TICK)
+end
