@@ -269,12 +269,15 @@ end
 
 do -- lost link, status says off, no MAC, disabled
   local h, X = start(nil, { MACAddress = "" })
-  h.run(3); h.disp.net = false; h.run(25); eq(state(X), "Offline", "silent loss is offline"); eq(X.Status.Value, 4, "missing")
+  h.disp.refuse["C1 6C 00 00"] = true   -- this display does not report a MAC
+  h.run(3); eq(X.MACAddress.String, "", "nothing to fill in"); h.disp.net = false; h.run(25); eq(state(X), "Offline", "silent loss is offline"); eq(X.Status.Value, 4, "missing")
   h.press("PowerOn"); eq(state(X), "Offline", "no wake without a MAC"); check(X.Message.String:find("MAC"), "MAC message")
   h.press("PowerOff"); h.set("SourceHDMI1", "Boolean", true); eq(X.SourceHDMI1.Boolean, false, "source rejected offline")
   h.sock.connected = false; h.disp.net = true; h.disp.on = false; h.run(8); eq(state(X), "Off", "network up, power off"); h.press("PowerOn"); h.run(3); eq(h.sent("C1 15 00 00 BB BB"), 1, "serial power-on fallback"); eq(state(X), "On", "fallback worked")
   h.set("Connect", "Boolean", false); eq(X.Status.Value, 3, "disabled"); h.run(10); eq(X.Status.Value, 3, "stays disconnected")
-  local h2, X2 = start(nil, { MACAddress = "" }); h2.run(20); check(X2.Message.String:find("USE THIS MAC"), "offers reported MAC"); h2.press("UseReportedMAC"); eq(X2.MACAddress.String, "d4:0a:dc:e5:9c:82", "reported MAC used")
+  local h2, X2 = start(nil, { MACAddress = "" }); h2.run(20); eq(X2.MACAddress.String, "d4:0a:dc:e5:9c:82", "empty MAC filled in"); check(X2.Message.String:find("filled in"), "fill message")
+  h2.press("PowerOff"); h2.run(20); h2.press("PowerOn"); h2.run(60); eq(state(X2), "On", "wakes with the filled MAC"); eq(h2.wakes[1].d, design.MagicPacket("d4:0a:dc:e5:9c:82"), "packet uses the filled MAC")
+  X2.MACAddress.String = "dc:62:94:55:af:54"; h2.press("UseReportedMAC"); eq(X2.MACAddress.String, "d4:0a:dc:e5:9c:82", "reported MAC button")
 end
 
 do -- many silent queries must not block the user or the status poll

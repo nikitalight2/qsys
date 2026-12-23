@@ -13,7 +13,7 @@ Q-SYS Designer plugins by Nikita Visual Arts.
 | Mic Mixer | `plugins/NikitaMicMixer.qplug` | 2.0.0 |
 | RGBW Fixture Selector | `plugins/NikitaRGBWSelector.qplug` | 1.0.0 |
 | NEC NP-PA04UL-B Projector | `plugins/NikitaNECProjector.qplug` | 1.1.0 |
-| Hisense Commercial Display | `plugins/NikitaHisenseDisplay.qplug` | 1.0.0 |
+| Hisense Commercial Display | `plugins/NikitaHisenseDisplay.qplug` | 1.1.0 |
 
 ## Mic Mixer
 
@@ -277,8 +277,10 @@ power saving, locks and live status.
 1. Copy `plugins/NikitaHisenseDisplay.qplug` to your Q-SYS plugin folder.
 2. Restart Q-SYS Designer and drag **Nikita Visual Arts → Hisense Commercial
    Display** into the schematic.
-3. On the **Setup** page enter the IP address and the display's **wired** MAC
-   address. Check the port (default 8000, some units use 8088) and the
+3. With the display on, enter its IP address on the **Setup** page. An empty
+   MAC address is filled in from the display on the first connection; a MAC
+   you typed is never replaced. Wake-up needs the **wired** MAC, and the
+   display may report its Wi-Fi one, so test power off and on once. Check the port (default 8000, some units use 8088) and the
    display ID (default 1).
 4. Leave **BROADCAST ADDRESS** empty to use `x.x.x.255` of the IP address, or
    enter the subnet broadcast address if the subnet is not a /24.
@@ -323,6 +325,7 @@ Checked with Lua 5.3, a mock of the plugin host and a simulated display
 (`lua5.3 tests/hisense_display_test.lua`). Not loaded in Q-SYS Designer, not
 run on a Core and not connected to a display. To confirm on site:
 
+- that the MAC address the display reports is the wired one;
 - power on from the Core, also after a full night off and after AC loss;
 - the status code of every source;
 - the backlight range (0-100 is assumed) and the schedules, whose

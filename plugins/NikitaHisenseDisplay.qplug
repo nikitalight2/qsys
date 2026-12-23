@@ -10,8 +10,8 @@
 
 PluginInfo = {
   Name = "Nikita Visual Arts~Hisense Commercial Display",
-  Version = "1.0.0",
-  BuildVersion = "1.0.0.0",
+  Version = "1.1.0",
+  BuildVersion = "1.1.0.0",
   Id = "6d0c7f1a-95be-4e27-8a43-c1f2907be5d8",
   Author = "Nikita Visual Arts - nikitavisual.art",
   Description = "Network control of a Hisense commercial display: power with Wake-on-LAN, sources, volume, picture, sound, remote keys, power saving, locks and status. Nikita Visual Arts - nikitavisual.art",
@@ -473,7 +473,8 @@ function GetControlLayout(props)
       label(r[2], LX + 12, y + 4, 130, 14, { size = 10, color = Nikita.Text }); edit(r[1], LX + 146, y, COL - 158); y = y + ROW
     end
     button("Connect", "CONNECT", Nikita.Purple, LX + 12, y + 4, COL - 24, 24, "Toggle")
-    label("Empty broadcast address: x.x.x.255 of the IP address.", LX + 12, y + 36, COL - 24, 14)
+    label("Empty MAC: filled in from the display when it is on.", LX + 12, y + 32, COL - 24, 12)
+    label("Empty broadcast address: x.x.x.255 of the IP address.", LX + 12, y + 45, COL - 24, 12)
     panel("DISPLAY INFORMATION", RX, top, COL, 236)
     y = top + 32
     for _, r in ipairs({ { "Brand", "Brand" }, { "Model", "Model" }, { "SoftwareVersion", "Software version" }, { "SerialNumber", "Serial number" }, { "DeviceID", "Device ID" }, { "ReportedNetwork", "IP / mask" }, { "Temperature", "Temperature" } }) do
@@ -991,7 +992,11 @@ if Controls then
       local mac = macText(d)
       setText("ReportedMAC", mac)
       local mine = Controls.MACAddress.String:gsub("[^%x]", ""):lower()
-      if mine == "" then message("The display reports MAC " .. mac .. ". Check it on the Setup page and press USE THIS MAC.")
+      if mine == "" and mac ~= "00:00:00:00:00:00" and mac ~= "ff:ff:ff:ff:ff:ff" then
+        -- Only an empty field is filled: a MAC that was typed in is never replaced.
+        setText("MACAddress", mac)
+        print("MAC address filled in from the display: " .. mac)
+        message("MAC address filled in from the display: " .. mac .. ". Test power off and on once to check that it wakes the display.")
       elseif mine ~= mac:gsub(":", "") then print("MAC reported by the display (" .. mac .. ") differs from the MAC used for wake-up.") end
     end)
     query("IP settings", "\xC1\x1B\x20\x00", function(d)
